@@ -1,0 +1,504 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace AMS;
+
+public sealed class MainForm : Form
+{
+    private readonly WebView2 _web = new();
+    private readonly StringBuilder _log = new();
+
+    private const int WM_NCLBUTTONDOWN = 0xA1;
+    private const int HTCAPTION = 0x2;
+    private const int WM_GETMINMAXINFO = 0x0024;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_ROUND = 2;
+    private const int DWMWA_BORDER_COLOR = 34;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int x; public int y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    private static string? _dataDir;
+
+    private static string AppDataDir
+    {
+        get
+        {
+            if (_dataDir != null) return _dataDir;
+
+            // keep the profile OUTSIDE the install folder: publishing a new
+            // build replaces dist\, which used to wipe the cookie/profile
+            var candidates = new[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AMSPlayer"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AMSPlayer"),
+                Path.Combine(Path.GetTempPath(), "AMSPlayer"),
+                Path.Combine(AppContext.BaseDirectory, "data")
+            };
+
+            foreach (var c in candidates)
+            {
+                try
+                {
+                    Directory.CreateDirectory(c);
+                    _dataDir = c;
+                    return c;
+                }
+                catch { }
+            }
+
+            _dataDir = Path.GetTempPath();
+            return _dataDir;
+        }
+    }
+
+    public MainForm()
+    {
+        Text = "AMS";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        // NOTE: WebView2 cannot create its controller on a layered/transparent
+        // parent (fails with E_UNEXPECTED), so the window stays opaque and the
+        // rounded corners come from DWM instead of a transparency key.
+        BackColor = Color.FromArgb(238, 244, 251);
+        DoubleBuffered = true;
+        KeyPreview = true;
+
+        _web.Dock = DockStyle.Fill;
+        _web.DefaultBackgroundColor = Color.FromArgb(238, 244, 251);
+        Controls.Add(_web);
+
+        // paint a small still of the intro card on the form so the 1-2s while
+        // WebView2 boots already looks like the splash, not an empty window
+        try
+        {
+            var still = Path.Combine(AppContext.BaseDirectory, "app", "startup.png");
+            if (File.Exists(still))
+            {
+                BackgroundImage = Image.FromFile(still);
+                BackgroundImageLayout = ImageLayout.Center;
+            }
+        }
+        catch { }
+
+        // initialization is driven from Program.Main so the splash window can
+        // own the screen while WebView2 boots in the background
+    }
+
+    private void Note(string s)
+    {
+        var line = $"{DateTime.Now:HH:mm:ss.fff}  {s}";
+        try
+        {
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "diag.txt"),
+                line + Environment.NewLine);
+        }
+        catch { }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try
+        {
+            var round = DWMWCP_ROUND;
+            DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+
+            // drop the 1px system border the thick frame paints around the window
+            int noBorder = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
+            DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
+        }
+        catch { }
+    }
+
+    private void LayoutWindow()
+    {
+        var wa = Screen.PrimaryScreen!.WorkingArea;
+        var dpi = GetDpiForWindow(Handle);
+        if (dpi == 0) dpi = (uint)DeviceDpi;
+        var scale = dpi / 96.0;
+
+        // design target in CSS px
+        var cssW = 1500.0;
+        var cssH = 930.0;
+
+        var w = (int)Math.Round(cssW * scale);
+        var h = (int)Math.Round(cssH * scale);
+
+        // never exceed the work area (leave a small breathing margin)
+        w = Math.Min(w, (int)(wa.Width * 0.97));
+        h = Math.Min(h, (int)(wa.Height * 0.96));
+
+        Bounds = new Rectangle(wa.X + (wa.Width - w) / 2, wa.Y + (wa.Height - h) / 2, w, h);
+
+        Note($"workArea={wa} dpi={dpi} scale={scale:F2} window={Bounds}");
+    }
+
+    /// <summary>Raised once the page has finished its first navigation.</summary>
+    public event EventHandler? Ready;
+
+    /// <summary>Boot the WebView2 side without showing the window yet.</summary>
+    public async void Initialize()
+    {
+        try
+        {
+            LayoutWindow();
+            Directory.CreateDirectory(AppDataDir);
+            var dataDir = Path.Combine(AppDataDir, "WebView2");
+            Note($"userDataFolder={dataDir}");
+
+            CoreWebView2Environment env;
+            try
+            {
+                env = await CoreWebView2Environment.CreateAsync(null, dataDir);
+                await _web.EnsureCoreWebView2Async(env);
+            }
+            catch (Exception exEnv)
+            {
+                // a broken profile can make the controller fail with E_UNEXPECTED;
+                // retry once with a fresh folder, then with the default one
+                Note("first webview init failed: " + exEnv.Message);
+                var altDir = Path.Combine(AppDataDir, "WebView2-" + Environment.TickCount);
+                try
+                {
+                    env = await CoreWebView2Environment.CreateAsync(null, altDir);
+                    await _web.EnsureCoreWebView2Async(env);
+                    Note("retried with " + altDir);
+                }
+                catch (Exception ex2)
+                {
+                    Note("retry failed: " + ex2.Message + " — using default profile");
+                    env = await CoreWebView2Environment.CreateAsync();
+                    await _web.EnsureCoreWebView2Async(env);
+                }
+            }
+            Note("controller ready");
+
+            var core = _web.CoreWebView2;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = true;
+            core.Settings.AreDevToolsEnabled = true;
+            core.Settings.IsPasswordAutosaveEnabled = false;
+            core.Settings.IsGeneralAutofillEnabled = false;
+
+            var appDir = Path.Combine(AppContext.BaseDirectory, "app");
+            Note($"appDir={appDir} exists={Directory.Exists(appDir)}");
+            core.SetVirtualHostNameToFolderMapping("ams.local", appDir, CoreWebView2HostResourceAccessKind.Allow);
+
+            core.WebMessageReceived += OnWebMessage;
+            // cache-bust: WebView2 caches virtual-host pages, which would keep
+            // serving a previous build after the app is updated
+            core.NavigationCompleted += (_, args) =>
+            {
+                if (args.IsSuccess) Ready?.Invoke(this, EventArgs.Empty);
+            };
+            core.Navigate("https://ams.local/index.html?v=" + DateTime.Now.Ticks);
+            Note("navigated");
+        }
+        catch (Exception ex)
+        {
+            Note("FATAL " + ex);
+            ShowFatal(ex);
+            Ready?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ApplyZoom();
+    }
+
+    /// <summary>Clip the window to a 24px rounded rectangle. Works together with the
+    /// transparent WebView2 background + CSS corner radius in the page.</summary>
+    private void ApplyRoundedRegion()
+    {
+        if (!IsHandleCreated) return;
+        if (WindowState == FormWindowState.Maximized)
+        {
+            Region = null;
+            _regionSize = Size.Empty;
+            return;
+        }
+
+        // resizing fires this a lot — rebuilding the GDI region every pixel is wasteful
+        if (Width == _regionSize.Width && Height == _regionSize.Height) return;
+        _regionSize = new Size(Width, Height);
+
+        var dpi = GetDpiForWindow(Handle);
+        if (dpi == 0) dpi = 96;
+
+        var radius = 24f * dpi / 96f;
+        var w = Width;
+        var h = Height;
+        if (w <= 4 || h <= 4) return;
+
+        var path = new GraphicsPath();
+        path.AddArc(0, 0, radius, radius, 180, 90);
+        path.AddArc(w - radius, 0, radius, radius, 270, 90);
+        path.AddArc(w - radius, h - radius, radius, radius, 0, 90);
+        path.AddArc(0, h - radius, radius, radius, 90, 90);
+        path.CloseFigure();
+
+        var old = Region;
+        Region = new Region(path);
+        old?.Dispose();
+        path.Dispose();
+    }
+
+    private Size _regionSize = Size.Empty;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            // keep the *caption* style even though we draw our own title bar:
+            // Windows only paints the Win11 rounded corners for windows it
+            // recognises as captioned, and the client area is expanded to the
+            // full window in WM_NCCALCSIZE below so no system title bar shows.
+            cp.Style |= 0x00C00000;   // WS_CAPTION
+            cp.Style |= 0x00040000;   // WS_THICKFRAME (resize + shadow)
+            return cp;
+        }
+    }
+
+    private void ApplyZoom()
+    {
+        try
+        {
+            var dpi = GetDpiForWindow(Handle);
+            if (dpi == 0) dpi = 96;
+            var scale = dpi / 96.0;
+            var cssWidth = _web.Width / scale;
+            var zoom = Math.Clamp(cssWidth / 1440.0, 0.62, 1.0);
+            _web.ZoomFactor = zoom;
+            Note($"web={_web.Width}x{_web.Height} dpi={dpi} cssWidth={cssWidth:F0} zoom={zoom:F3}");
+        }
+        catch (Exception ex) { Note("zoom fail " + ex.Message); }
+    }
+
+    private void ShowFatal(Exception ex)
+    {
+        _web.Visible = false;
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(248, 245, 245), Padding = new Padding(28) };
+        var tb = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            Dock = DockStyle.Fill,
+            BorderStyle = BorderStyle.None,
+            BackColor = panel.BackColor,
+            Font = new Font("Segoe UI", 10f),
+            Text = "AMS 启动失败\r\n\r\n" + ex
+        };
+        panel.Controls.Add(tb);
+        Controls.Add(panel);
+        panel.BringToFront();
+    }
+
+    private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        string msg;
+        try { msg = e.TryGetWebMessageAsString(); }
+        catch { return; }
+
+        if (msg.Length > 0 && msg[0] == '{')
+        {
+            HandleCommand(msg);
+            return;
+        }
+
+        switch (msg)
+        {
+            case "close": Close(); break;
+            case "min": WindowState = FormWindowState.Minimized; break;
+            case "max":
+                WindowState = WindowState == FormWindowState.Maximized
+                    ? FormWindowState.Normal : FormWindowState.Maximized;
+                break;
+            case "drag":
+                ReleaseCapture();
+                SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+                break;
+        }
+    }
+
+    /* ---------------- settings / local music bridge ---------------- */
+
+    private static readonly string[] AudioExt =
+        { ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".wma", ".ape", ".opus" };
+
+    private string SettingsPath => Path.Combine(AppDataDir, "settings.json");
+
+    private void Post(object payload)
+    {
+        try
+        {
+            _web.CoreWebView2?.PostWebMessageAsString(
+                System.Text.Json.JsonSerializer.Serialize(payload));
+        }
+        catch { }
+    }
+
+    private void HandleCommand(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("cmd", out var cmdEl)) return;
+            var cmd = cmdEl.GetString();
+
+            switch (cmd)
+            {
+                case "get-settings":
+                    Post(new
+                    {
+                        cmd = "settings",
+                        settings = ReadSettingsObject()
+                    });
+                    break;
+
+                case "pick-folder":
+                    {
+                        using var dlg = new FolderBrowserDialog
+                        {
+                            Description = "选择本地音乐下载目录",
+                            UseDescriptionForTitle = true,
+                            ShowNewFolderButton = true
+                        };
+                        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                        {
+                            Post(new { cmd = "folder-picked", path = dlg.SelectedPath });
+                        }
+                        else
+                        {
+                            Post(new { cmd = "folder-cancel" });
+                        }
+                    }
+                    break;
+
+                case "scan":
+                    {
+                        var path = root.TryGetProperty("path", out var pEl) ? pEl.GetString() : null;
+                        Post(new
+                        {
+                            cmd = "scan-result",
+                            path,
+                            files = ScanAudio(path)
+                        });
+                    }
+                    break;
+
+                case "save-settings":
+                    {
+                        var settings = root.TryGetProperty("settings", out var sEl)
+                            ? sEl.GetRawText() : "{}";
+                        try
+                        {
+                            Directory.CreateDirectory(AppDataDir);
+                            File.WriteAllText(SettingsPath, settings);
+                        }
+                        catch { }
+                        Post(new { cmd = "settings-saved" });
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Note("command failed: " + ex.Message);
+        }
+    }
+
+    private object ReadSettingsObject()
+    {
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                var raw = File.ReadAllText(SettingsPath);
+                using var doc = System.Text.Json.JsonDocument.Parse(raw);
+                return doc.RootElement.Clone();
+            }
+        }
+        catch { }
+        return new { };
+    }
+
+    private List<object> ScanAudio(string? dir)
+    {
+        var list = new List<object>();
+        try
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return list;
+            var files = new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.TopDirectoryOnly)
+                .Where(f => Array.IndexOf(AudioExt, f.Extension.ToLowerInvariant()) >= 0)
+                .OrderBy(f => f.Name)
+                .Take(300);
+            foreach (var f in files)
+            {
+                list.Add(new
+                {
+                    name = Path.GetFileNameWithoutExtension(f.Name),
+                    file = f.Name,
+                    ext = f.Extension.TrimStart('.').ToLowerInvariant(),
+                    size = f.Length
+                });
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCCALCSIZE = 0x0083;
+
+        // expand the client area over the whole window so the system title bar
+        // disappears, while the WS_CAPTION style still gives us rounded corners
+        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+        {
+            m.Result = IntPtr.Zero;
+            return;
+        }
+
+        if (m.Msg == WM_GETMINMAXINFO)
+        {
+            var mmi = Marshal.PtrToStructure<MINMAXINFO>(m.LParam);
+            var wa = Screen.FromControl(this).WorkingArea;
+            mmi.ptMaxPosition.x = wa.X;
+            mmi.ptMaxPosition.y = wa.Y;
+            mmi.ptMaxSize.x = wa.Width;
+            mmi.ptMaxSize.y = wa.Height;
+            Marshal.StructureToPtr(mmi, m.LParam, false);
+            return;
+        }
+        base.WndProc(ref m);
+    }
+}
