@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -464,6 +464,7 @@ public sealed class MainForm : Form
                             try
                             {
                                 var (code, raw) = await _netease.PollAsync(key);
+                                Note("qr-poll code=" + code + " hasLogin=" + _netease.HasLogin() + " raw=" + (raw.Length > 160 ? raw.Substring(0, 160) : raw));
                                 Post(new { cmd = "qr-status", code, raw });
                             }
                             catch (Exception ex)
@@ -474,12 +475,62 @@ public sealed class MainForm : Form
                     }
                     break;
 
+                case "open-login-window":
+                    {
+                        var lw = new LoginWindow(Path.Combine(AppDataDir, "login"));
+                        lw.CookieFound += (_, cu) =>
+                        {
+                            Note("login-window got MUSIC_U len=" + cu.Length);
+                            _netease.SetCookie(cu);
+                            _ = Task.Run(async () =>
+                            {
+                                try
+                                {
+                                    var data = await _netease.UserDataAsync();
+                                    Note("login-window user-data len=" + data.Length);
+                                    Post(new { cmd = "user-data", data });
+                                }
+                                catch (Exception ex)
+                                {
+                                    Post(new { cmd = "user-data", data = "{\"ok\":false,\"error\":\"" + ex.Message + "\"}" });
+                                }
+                            });
+                        };
+                        lw.ShowDialog(this);
+                    }
+                    break;
+
+                case "login-cookie":
+                    {
+                        var cu = root.TryGetProperty("cookie", out var cEl) ? cEl.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(cu)) break;
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                _netease.SetCookie(cu!);
+                                Note("login-cookie hasLogin=" + _netease.HasLogin());
+                                var data = await _netease.UserDataAsync();
+                                Note("login-cookie result len=" + data.Length);
+                                Post(new { cmd = "user-data", data });
+                            }
+                            catch (Exception ex)
+                            {
+                                Post(new { cmd = "user-data", data = "{\"ok\":false,\"error\":\"" + ex.Message + "\"}" });
+                            }
+                        });
+                    }
+                    break;
+
                 case "user-data":
                     _ = Task.Run(async () =>
                     {
                         try
                         {
+                            Note("user-data begin, hasLogin=" + _netease.HasLogin());
                             var data = await _netease.UserDataAsync();
+                            Note("user-data result len=" + data.Length + " -> " +
+                                 (data.Length > 160 ? data.Substring(0, 160) : data));
                             Post(new { cmd = "user-data", data });
                         }
                         catch (Exception ex)

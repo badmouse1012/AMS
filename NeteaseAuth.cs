@@ -175,6 +175,18 @@ public sealed class NeteaseAuth : IDisposable
         return sb.ToString();
     }
 
+    /// <summary>直接塞入浏览器里拿到的 MUSIC_U，跳过扫码风控。</summary>
+    public void SetCookie(string musicU)
+    {
+        var v = (musicU ?? "").Trim().Trim('"');
+        if (v.StartsWith("MUSIC_U=")) v = v.Substring("MUSIC_U=".Length);
+        if (v.EndsWith(";")) v = v.TrimEnd(';');
+        _cookies.Add(new Uri("https://music.163.com"),
+            new Cookie("MUSIC_U", v, "/", "music.163.com"));
+        _cookies.Add(new Uri("https://music.163.com"),
+            new Cookie("MUSIC_U", v, "/", ".music.163.com"));
+    }
+
     /// <summary>当前是否已拿到登录态的 MUSIC_U。</summary>
     public bool HasLogin()
     {
