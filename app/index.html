@@ -1892,6 +1892,41 @@ html[data-theme="dark"] .login-field input:focus{ background:rgba(255,255,255,.0
   box-shadow:0 0 6px rgba(57,192,122,.7);
 }
 .login-note b{ color:var(--ink-2); font-weight:600; }
+
+/* ---- 扫码登录 ---- */
+.qr-wrap{
+  display:flex; flex-direction:column; align-items:center; gap:11px;
+  margin:6px 0 2px;
+}
+.qr-box{
+  position:relative;
+  width:176px; height:176px;
+  border-radius:16px;
+  overflow:hidden;
+  background:#fff;
+  box-shadow:0 10px 26px -16px rgba(16,48,82,.45), 0 0 0 1px rgba(16,48,82,.06) inset;
+}
+.qr-box img{ width:100%; height:100%; display:block; }
+.qr-mask{
+  position:absolute; inset:0;
+  display:grid; place-items:center;
+  padding:0 14px;
+  background:rgba(255,255,255,.94);
+  font-size:11.5px;
+  line-height:1.6;
+  color:var(--ink-2);
+  text-align:center;
+  cursor:pointer;
+  transition:opacity .25s var(--ease);
+}
+.qr-mask.hide{ opacity:0; pointer-events:none; }
+.qr-hint{
+  font-size:11px;
+  color:var(--ink-3);
+  letter-spacing:.02em;
+  text-align:center;
+  min-height:16px;
+}
 .login-err{
   min-height:15px;
   margin:2px 0 6px;
@@ -2483,28 +2518,39 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
       <div class="login-head">
         <span class="login-logo" id="loginLogo"></span>
         <div class="login-title">
-          <b id="loginPlat">QQ 音乐</b>
-          <small>账号登录</small>
+          <b id="loginPlat">网易云音乐</b>
+          <small id="loginSub">扫码登录</small>
         </div>
         <button type="button" class="login-close" id="loginClose" aria-label="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
       </div>
 
-      <label class="login-field">
-        <span>账号</span>
-        <input id="loginUser" type="text" placeholder="昵称" maxlength="16" spellcheck="false">
-      </label>
+      <div class="qr-wrap" id="qrWrap">
+        <div class="qr-box" id="qrBox">
+          <img id="qrImg" alt="登录二维码" width="176" height="176">
+          <div class="qr-mask" id="qrMask"><span id="qrMaskText">正在生成二维码…</span></div>
+        </div>
+        <p class="qr-hint" id="qrHint">用网易云音乐 App 扫描二维码</p>
+      </div>
 
-      <label class="login-field">
-        <span>密码</span>
-        <input id="loginPass" type="password" placeholder="演示用，任意填写" maxlength="32">
-      </label>
+      <div class="login-fields" id="loginFields" hidden>
+        <label class="login-field">
+          <span>账号</span>
+          <input id="loginUser" type="text" placeholder="昵称" maxlength="16" spellcheck="false">
+        </label>
 
-      <p class="login-note"><i></i>登录凭证写入 Cookie，<b>7 天后自动失效</b></p>
+        <label class="login-field">
+          <span>密码</span>
+          <input id="loginPass" type="password" placeholder="演示用，任意填写" maxlength="32">
+        </label>
+
+        <p class="login-note"><i></i>登录凭证写入 Cookie，<b>7 天后自动失效</b></p>
+      </div>
+
       <p class="login-err" id="loginErr"></p>
 
-      <button type="submit" class="login-submit" id="loginSubmit">登录</button>
+      <button type="submit" class="login-submit" id="loginSubmit" hidden>登录</button>
     </form>
   </div>
 
@@ -3191,9 +3237,14 @@ function animateRows(stagger = 46) {
 
 function viewSongs() {
   if (isPlaylistView()) {
-    const pl = findPlaylist(state.view.slice(3));
-    if (!pl) return curSongs();
-    return pl.ids.map((i) => SONGS[i]).filter(Boolean);
+    const id = state.view.slice(3);
+    const pl = findPlaylist(id);
+    if (pl && pl.real) {
+      const p = curPlatObj();
+      return (p.realTracks && p.realTracks[id]) || [];
+    }
+    if (pl) return pl.ids.map((i) => SONGS[i]).filter(Boolean);
+    return curSongs();
   }
   const all = curSongs();
   if (state.view === 'fav') return all.filter((s) => isLiked(SONGS.indexOf(s)));
@@ -3546,6 +3597,13 @@ el.songList.addEventListener('click', (e) => {
   const row = e.target.closest('.song');
   if (!row) return;
   const i = Number(row.dataset.i);
+
+  // 真实歌单里的在线曲目：不属于本地队列，暂时只给提示
+  if (!Number.isFinite(i) || i < 0) {
+    toast('在线曲目 · 播放需要接入音源接口');
+    return;
+  }
+
   const same = i === state.i;
   if (same) { togglePlay(); return; }
   state.playing = true;
@@ -3771,8 +3829,20 @@ el.railPlaylists.addEventListener('click', (e) => {
 
   const item = e.target.closest('[data-playlist]');
   if (!item) return;
-  const next = 'pl:' + item.dataset.playlist;
+  const id = item.dataset.playlist;
+  const next = 'pl:' + id;
   if (next === state.view) return;
+
+  // 真实歌单：第一次点开时按需拉取曲目
+  const pl = findPlaylist(id);
+  if (pl && pl.real && host) {
+    const p = curPlatObj();
+    if (!p.realTracks || !p.realTracks[id]) {
+      toast('正在加载歌单…');
+      host.postMessage(JSON.stringify({ cmd: 'pl-tracks', id }));
+    }
+  }
+
   state.view = next;
   $$('.rail-item', el.railList).forEach((n) => n.classList.remove('is-active'));
   renderRailPlaylists();
@@ -4391,6 +4461,84 @@ function renderRailPlaylists() {
   }).join('');
 }
 
+/* ---- 真实歌单（网易云）：把接口数据转成页面里的歌曲形状 ---- */
+const NET_PALETTES = [
+  { c: ['#a6d3ee', '#2b587a'], accent: '#3f7aa6', deep: '#274e6b' },
+  { c: ['#f3c1b0', '#8a4a3a'], accent: '#b5654c', deep: '#7d3f30' },
+  { c: ['#cfe0b4', '#4d6a35'], accent: '#6b8f45', deep: '#47612c' },
+  { c: ['#cbb8e8', '#4a3570'], accent: '#7a5aa8', deep: '#3f2c60' },
+  { c: ['#f5d8a8', '#8a6a2a'], accent: '#b48c3c', deep: '#6f5220' },
+  { c: ['#a8e0d4', '#2a6b5e'], accent: '#3f8a7a', deep: '#235a4e' },
+];
+
+function toSongFromNet(t) {
+  const seed = hashStr(String(t.id || t.title || Math.random()));
+  const pal = NET_PALETTES[seed % NET_PALETTES.length];
+  return {
+    title: t.title || '未知曲目',
+    artist: t.artist || '未知艺术家',
+    album: t.album || '',
+    dur: t.dur || 200,
+    c: pal.c,
+    accent: pal.accent,
+    deep: pal.deep,
+    art: 'wave',
+    note: '网易云 · 在线曲目',
+    badge: '',
+    root: 40 + (seed % 16),
+    sw: '在线',
+    netId: t.id,
+  };
+}
+
+function onUserData(raw) {
+  let d;
+  try { d = JSON.parse(raw); } catch { return; }
+  if (!d.ok) {
+    toast('登录失败：' + (d.error || '未知错误'));
+    return;
+  }
+
+  const p = PLATFORMS[loginTarget] || curPlatObj();
+  const name = d.nickname || '网易云用户';
+  const s = startSession(p, name);
+  p.logged = true;
+  p.user = name;
+  p.avatar = name.slice(0, 1).toUpperCase();
+  p.session = s;
+
+  const mine = d.mine || [];
+  const collected = d.collected || [];
+  p.realPlaylists = mine.concat(collected);
+  p.playlists = p.realPlaylists.map((x) => ({
+    id: String(x.id),
+    name: x.name,
+    count: x.count || 0,
+    cover: x.cover || '',
+    real: true,
+  }));
+  p.realTracks = {};
+  try { localStorage.setItem('ams.pl.' + p.id, JSON.stringify(p.playlists)); } catch { }
+
+  closeLogin();
+  renderPlatformList();
+  renderAccountCard();
+  renderRailPlaylists();
+  drawWires(true);
+  savePlatformState();
+  toast(`已登录 ${name} · 同步 ${p.playlists.length} 个歌单`);
+}
+
+function onTracks(id, raw) {
+  let d;
+  try { d = JSON.parse(raw); } catch { return; }
+  const p = curPlatObj();
+  if (!d.ok) { toast('歌单加载失败'); return; }
+  p.realTracks = p.realTracks || {};
+  p.realTracks[id] = (d.tracks || []).map(toSongFromNet);
+  if (state.view === 'pl:' + id) renderList();
+}
+
 /* ---- toast ---- */
 let toastEl = null;
 function toast(msg) {
@@ -4422,12 +4570,55 @@ function openLogin(i) {
   loginModal.style.setProperty('--plat', p.color);
   loginModal.classList.add('open');
   loginModal.setAttribute('aria-hidden', 'false');
-  setTimeout(() => $('#loginUser').focus(), 220);
+
+  // 网易云 + 桌面版：走真实扫码；其余平台仍是本地演示表单
+  const real = canScanLogin(i);
+  $('#qrWrap').hidden = !real;
+  $('#loginFields').hidden = real;
+  $('#loginSubmit').hidden = real;
+  $('#loginSub').textContent = real ? '扫码登录 · 真实接口' : '账号登录';
+
+  if (real) requestQr();
+  else setTimeout(() => $('#loginUser').focus(), 220);
 }
 
 function closeLogin() {
+  stopQrPoll();
   loginModal.classList.remove('open');
   loginModal.setAttribute('aria-hidden', 'true');
+}
+
+/* ---- 网易云扫码登录（桌面版，走宿主代理的真实接口） ---- */
+let qrKey = null;
+let qrTimer = null;
+let qrBusy = false;
+
+function canScanLogin(i) {
+  return !!host && PLATFORMS[i] && PLATFORMS[i].id === 'netease';
+}
+
+function stopQrPoll() {
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+}
+
+function requestQr() {
+  if (!host) return;
+  qrKey = null;
+  qrBusy = true;
+  const mask = $('#qrMask');
+  mask.classList.remove('hide');
+  $('#qrMaskText').textContent = '正在生成二维码…';
+  $('#qrImg').removeAttribute('src');
+  $('#qrHint').textContent = '用网易云音乐 App 扫描二维码';
+  host.postMessage(JSON.stringify({ cmd: 'qr-create' }));
+}
+
+function startQrPoll() {
+  stopQrPoll();
+  qrTimer = setInterval(() => {
+    if (!qrKey) return;
+    host.postMessage(JSON.stringify({ cmd: 'qr-poll', key: qrKey }));
+  }, 2000);
 }
 
 $('#loginClose').addEventListener('click', closeLogin);
@@ -4672,9 +4863,62 @@ if (host) {
         updateRailCounts();
         toast(`扫描到 ${settings.localFiles.length} 个本地文件`);
         break;
+
+      /* ---- 网易云扫码登录 ---- */
+      case 'qr':
+        qrKey = m.key || null;
+        qrBusy = false;
+        $('#qrImg').src = 'data:image/png;base64,' + m.png;
+        $('#qrMask').classList.add('hide');
+        $('#qrHint').textContent = '用网易云音乐 App 扫描二维码';
+        startQrPoll();
+        break;
+
+      case 'qr-error':
+        qrBusy = false;
+        $('#qrMask').classList.remove('hide');
+        $('#qrMaskText').textContent = '二维码生成失败\n' + (m.message || '请稍后重试');
+        break;
+
+      case 'qr-status': {
+        const code = m.code;
+        if (code === 802) {
+          $('#qrHint').textContent = '已扫描，请在手机上点「确认登录」';
+        } else if (code === 800) {
+          stopQrPoll();
+          $('#qrMask').classList.remove('hide');
+          $('#qrMaskText').textContent = '二维码已过期\n点这里重新生成';
+          $('#qrHint').textContent = '';
+        } else if (code === 803) {
+          stopQrPoll();
+          $('#qrHint').textContent = '登录成功，正在同步歌单…';
+          host.postMessage(JSON.stringify({ cmd: 'user-data' }));
+        } else if (code < 0) {
+          // 网络抖动，继续轮询
+        } else {
+          $('#qrHint').textContent = '等待扫码…';
+        }
+        break;
+      }
+
+      case 'user-data':
+        onUserData(m.data);
+        break;
+
+      case 'pl-tracks':
+        onTracks(m.id, m.data);
+        break;
     }
   });
   host.postMessage(JSON.stringify({ cmd: 'get-settings' }));
+
+  // 点遮罩重新生成过期二维码
+  $('#qrMask').addEventListener('click', () => {
+    if (!$('#qrMask').classList.contains('hide')) {
+      $('#qrMaskText').textContent = '二维码已过期\n点这里重新生成';
+      requestQr();
+    }
+  });
 }
 
 paintSettings();

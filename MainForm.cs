@@ -13,6 +13,7 @@ namespace AMS;
 public sealed class MainForm : Form
 {
     private readonly WebView2 _web = new();
+    private readonly NeteaseAuth _netease = new();
     private readonly StringBuilder _log = new();
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
@@ -357,6 +358,13 @@ public sealed class MainForm : Form
 
     private void Post(object payload)
     {
+        // WebView2 不是线程安全的：后台任务必须回到 UI 线程再发消息，
+        // 否则后台线程里的 PostWebMessageAsString 会静默失败
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(new Action(() => Post(payload))); } catch { }
+            return;
+        }
         try
         {
             _web.CoreWebView2?.PostWebMessageAsString(
@@ -426,6 +434,77 @@ public sealed class MainForm : Form
                         }
                         catch { }
                         Post(new { cmd = "settings-saved" });
+                    }
+                    break;
+
+                /* ---- 网易云扫码登录（真实接口，宿主代理） ---- */
+                case "qr-create":
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var (key, png) = await _netease.CreateQrAsync();
+                                Post(new { cmd = "qr", key, png });
+                            }
+                            catch (Exception ex)
+                            {
+                                Post(new { cmd = "qr-error", message = ex.Message });
+                            }
+                        });
+                    }
+                    break;
+
+                case "qr-poll":
+                    {
+                        var key = root.TryGetProperty("key", out var kEl) ? kEl.GetString() : null;
+                        if (string.IsNullOrEmpty(key)) break;
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var (code, raw) = await _netease.PollAsync(key);
+                                Post(new { cmd = "qr-status", code, raw });
+                            }
+                            catch (Exception ex)
+                            {
+                                Post(new { cmd = "qr-status", code = -1, raw = ex.Message });
+                            }
+                        });
+                    }
+                    break;
+
+                case "user-data":
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var data = await _netease.UserDataAsync();
+                            Post(new { cmd = "user-data", data });
+                        }
+                        catch (Exception ex)
+                        {
+                            Post(new { cmd = "user-data", data = "{\"ok\":false,\"error\":\"" + ex.Message + "\"}" });
+                        }
+                    });
+                    break;
+
+                case "pl-tracks":
+                    {
+                        var pid = root.TryGetProperty("id", out var pidEl) ? pidEl.GetString() : null;
+                        if (string.IsNullOrEmpty(pid)) break;
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var tracks = await _netease.PlaylistTracksAsync(pid);
+                                Post(new { cmd = "pl-tracks", id = pid, data = tracks });
+                            }
+                            catch (Exception ex)
+                            {
+                                Post(new { cmd = "pl-tracks", id = pid, data = "{\"ok\":false,\"error\":\"" + ex.Message + "\"}" });
+                            }
+                        });
                     }
                     break;
             }
