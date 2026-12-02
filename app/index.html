@@ -1896,6 +1896,31 @@ html[data-theme="dark"] .login-field input:focus{ background:rgba(255,255,255,.0
 /* 全局：hidden 必须真的隐藏（display:flex 会盖掉它） */
 [hidden]{ display:none !important; }
 
+/* ---- 公告按钮 ---- */
+.notice-btn{
+  position:relative;
+  width:30px; height:30px;
+  display:grid; place-items:center;
+  border:0; border-radius:10px;
+  background:transparent;
+  color:var(--ink-2);
+  cursor:pointer;
+  transition:background .2s var(--ease), color .2s var(--ease), transform .18s var(--spring);
+}
+.notice-btn:hover{ background:var(--hover); color:var(--ink-1); }
+.notice-btn:active{ transform:scale(.92); }
+.notice-btn svg{ width:15px; height:15px; }
+.notice-dot{
+  position:absolute; top:6px; right:6px;
+  width:5px; height:5px; border-radius:50%;
+  background:#ff5b6e;
+  box-shadow:0 0 6px rgba(255,91,110,.8);
+  opacity:0;
+  transform:scale(.4);
+  transition:opacity .3s var(--ease), transform .35s var(--spring);
+}
+.notice-dot.on{ opacity:1; transform:scale(1); }
+
 /* ---- 公告弹窗（Q 弹进场） ---- */
 .notice-modal{
   position:fixed; inset:0; z-index:280;
@@ -1940,9 +1965,11 @@ html[data-theme=pink] .notice-panel{
   opacity:1;
 }
 .notice-modal.closing .notice-panel{
-  transform:scale(.9) translateY(8px);
+  transform:scale(.88) translateY(10px);
   opacity:0;
-  transition:transform .26s var(--ease), opacity .2s var(--ease);
+  transition:
+    transform .42s cubic-bezier(.5,0,.75,0),
+    opacity .3s var(--ease);
 }
 
 .notice-glow{
@@ -2476,6 +2503,15 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
           <span class="ac-logo" id="acLogo"></span>
           <span class="ac-name" id="acName">QQ 音乐</span>
           <svg class="ac-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+        </button>
+
+        <button class="notice-btn" id="noticeBtn" title="查看公告" aria-label="查看公告">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 9.5v5h3.2L13 18.4V5.6L7.2 9.5H4Z"/>
+            <path d="M16.4 9.2a3.9 3.9 0 0 1 0 5.6"/>
+            <path d="M18.8 6.8a7.3 7.3 0 0 1 0 10.4"/>
+          </svg>
+          <span class="notice-dot" id="noticeDot"></span>
         </button>
 
         <button class="theme-switch" id="themeSwitch" title="昼 / 夜 一键流转" aria-label="切换深浅主题">
@@ -5028,7 +5064,7 @@ function getNoticeData() {
   return NOTICE_FALLBACK;
 }
 
-function openNotice(data) {
+function openNotice(data, fromBtn) {
   if (noticeOpen) return;
   noticeOpen = true;
 
@@ -5044,19 +5080,36 @@ function openNotice(data) {
   modal.classList.add('open');
   modal.setAttribute('aria-hidden', 'false');
 
-  // Q 弹：卡片 spring 进场 + 内容依次浮现
+  // 从正中间弹出来：小 → 过冲 → 回落 → 微弹 → 停
   const panel = $('#noticePanel');
-  if (panel && panel.animate) {
+  if (!panel) return;
+
+  if (panel.animate) {
     panel.animate(
       [
-        { transform: 'scale(.82) translateY(26px)', opacity: 0 },
-        { transform: 'scale(1.035) translateY(-4px)', opacity: 1, offset: 0.62 },
-        { transform: 'scale(.994) translateY(1px)', opacity: 1, offset: 0.82 },
-        { transform: 'scale(1) translateY(0)', opacity: 1 }
+        { transform: 'translateY(30px) scale(.52, .52)', opacity: 0, offset: 0,
+          easing: 'cubic-bezier(.16,.86,.28,1)' },
+        { transform: 'translateY(-12px) scale(1.085, 1.085)', opacity: 1, offset: 0.50,
+          easing: 'cubic-bezier(.34,1.56,.64,1)' },
+        { transform: 'translateY(4px) scale(.964, .964)', opacity: 1, offset: 0.72,
+          easing: 'cubic-bezier(.34,1.56,.64,1)' },
+        { transform: 'translateY(-2px) scale(1.016, 1.016)', opacity: 1, offset: 0.87,
+          easing: 'ease-out' },
+        { transform: 'translateY(0) scale(1, 1)', opacity: 1, offset: 1 }
       ],
-      { duration: 620, easing: 'cubic-bezier(.34,1.56,.64,1)', fill: 'both' }
-    ).onfinish = (e) => { if (e.target) e.target.cancel(); };
+      {
+        duration: 1020,
+        fill: 'both'
+      }
+    ).onfinish = (ev) => {
+      if (ev.target) ev.target.cancel();
+    };
   }
+
+  // 未读小红点熄灭
+  const dot = $('#noticeDot');
+  if (dot) dot.classList.remove('on');
+  try { localStorage.setItem('ams.notice.seen', String(Date.now())); } catch { }
 }
 
 function closeNotice() {
@@ -5067,8 +5120,13 @@ function closeNotice() {
   setTimeout(() => {
     modal.classList.remove('open', 'closing');
     modal.setAttribute('aria-hidden', 'true');
-  }, 260);
+  }, 420);
 }
+
+$('#noticeBtn').addEventListener('click', (e) => {
+  if (noticeOpen) { closeNotice(); return; }
+  openNotice(null, e.currentTarget);
+});
 
 $('#noticeClose').addEventListener('click', closeNotice);
 $('#noticeOk').addEventListener('click', closeNotice);
@@ -5079,7 +5137,7 @@ document.addEventListener('keydown', (e) => {
 
 /* 启动后拉一次公告（有 host 才走网络） */
 function bootstrapNotice() {
-  if (!host) { setTimeout(() => openNotice(), 600); return; }
+  if (!host) { setTimeout(() => openNotice(null, $('#noticeBtn')), 600); return; }
   host.postMessage(JSON.stringify({ cmd: 'get-notice' }));
 }
 
@@ -5518,7 +5576,7 @@ if (host) {
             }
           } catch { }
         }
-        setTimeout(() => openNotice(), 650);
+        setTimeout(() => openNotice(null, $('#noticeBtn')), 650);
         break;
       }
 
