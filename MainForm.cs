@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -519,7 +519,11 @@ public sealed class MainForm : Form
                         {
                             try
                             {
-                                var data = await _netease.SongUrlAsync(sid!);
+                                var lv = root.TryGetProperty("level", out var lvEl) ? lvEl.GetString() : "exhigh";
+                                var brq = root.TryGetProperty("br", out var brEl) &&
+                                          brEl.ValueKind == System.Text.Json.JsonValueKind.Number
+                                    ? brEl.GetInt32() : 320000;
+                                var data = await _netease.SongUrlAsync(sid!, lv ?? "exhigh", brq);
                                 Post(new { cmd = "song-url", id = sid, data });
                             }
                             catch (Exception ex)

@@ -1,5 +1,6 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -74,11 +75,13 @@ public sealed class NeteaseAuth : IDisposable
 
     // ================= 用户数据 =================
 
-    /// <summary>用已登录的 Cookie 取账号资料 + 歌单列表。</summary>
+    /// <summary>用已登录的 Cookie 取账号资料（含 VIP 等级）+ 歌单列表。</summary>
     public async Task<string> UserDataAsync()
     {
         var account = await _http.GetStringAsync("https://music.163.com/api/nuser/account/get");
         string uid = "", nickname = "", avatar = "";
+        int vipType = 0;
+
         try
         {
             using var doc = JsonDocument.Parse(account, JsonOpts);
@@ -87,16 +90,26 @@ public sealed class NeteaseAuth : IDisposable
                 if (prof.TryGetProperty("userId", out var id)) uid = id.ToString();
                 if (prof.TryGetProperty("nickname", out var nn)) nickname = nn.GetString() ?? "";
                 if (prof.TryGetProperty("avatarUrl", out var av)) avatar = av.GetString() ?? "";
+                if (prof.TryGetProperty("vipType", out var vt) && vt.ValueKind == JsonValueKind.Number)
+                    vipType = vt.GetInt32();
             }
-            else if (doc.RootElement.TryGetProperty("account", out var acc) && acc.ValueKind == JsonValueKind.Object)
+            if (vipType == 0 &&
+                doc.RootElement.TryGetProperty("account", out var acc) &&
+                acc.ValueKind == JsonValueKind.Object)
             {
-                if (acc.TryGetProperty("id", out var id2)) uid = id2.ToString();
+                if (acc.TryGetProperty("vipType", out var vt2) && vt2.ValueKind == JsonValueKind.Number)
+                    vipType = vt2.GetInt32();
+                if (string.IsNullOrEmpty(uid) && acc.TryGetProperty("id", out var id2))
+                    uid = id2.ToString();
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Log("account parse failed: " + ex.Message);
+        }
 
         if (string.IsNullOrEmpty(uid))
-            return "{\"ok\":false,\"error\":\"no profile\"}";
+            return "{\"ok\":false,\"error\":\"cookie invalid or expired\"}";
 
         var listJson = await _http.GetStringAsync(
             "https://music.163.com/api/user/playlist?uid=" + uid + "&limit=1000&offset=0");
@@ -126,8 +139,11 @@ public sealed class NeteaseAuth : IDisposable
         }
         catch { }
 
+        Log($"user-data uid={uid} vipType={vipType} playlists={created.Count + collected.Count}");
+
         return "{\"ok\":true,\"uid\":\"" + Esc(uid) + "\",\"nickname\":\"" + Esc(nickname) +
-               "\",\"avatar\":\"" + Esc(avatar) + "\",\"mine\":[" + string.Join(",", created) +
+               "\",\"avatar\":\"" + Esc(avatar) + "\",\"vipType\":" + vipType +
+               ",\"mine\":[" + string.Join(",", created) +
                "],\"collected\":[" + string.Join(",", collected) + "]}";
     }
 
@@ -135,8 +151,8 @@ public sealed class NeteaseAuth : IDisposable
 
     /// <summary>
     /// 取某个歌单的曲目。
-    /// 注意：v3 接口的 <c>tracks</c> 只给前几首（实测 6 首），完整列表在 <c>trackIds</c>，
-    /// 所以剩下的用 /api/song/detail 分批补齐，再按 trackIds 的顺序输出。
+    /// v3 接口的 <c>tracks</c> 只给前几首，完整列表在 <c>trackIds</c>，
+    /// 剩下的用 /api/song/detail 分批补齐，再按 trackIds 顺序输出。
     /// </summary>
     public async Task<string> PlaylistTracksAsync(string playlistId)
     {
@@ -150,7 +166,7 @@ public sealed class NeteaseAuth : IDisposable
         {
             using var doc = JsonDocument.Parse(json, JsonOpts);
             if (!doc.RootElement.TryGetProperty("playlist", out var pl))
-                return "{\"ok\":false,\"error\":\"no playlist\"}";
+                return "{\"ok\":false,\"error\":\"no playlist (401?)\"}";
 
             if (pl.TryGetProperty("trackIds", out var tids) && tids.ValueKind == JsonValueKind.Array)
                 foreach (var x in tids.EnumerateArray())
@@ -192,7 +208,7 @@ public sealed class NeteaseAuth : IDisposable
             }
             catch (Exception ex)
             {
-                Log($"song/detail batch failed: {ex.Message}");
+                Log("song/detail batch failed: " + ex.Message);
             }
         }
 
@@ -247,12 +263,54 @@ public sealed class NeteaseAuth : IDisposable
         catch { return null; }
     }
 
-    // ================= Cookie =================
+    // ================= 音源地址 =================
 
     /// <summary>
-    /// 塞入浏览器里拿到的整串 Cookie（name=value; name2=value2）。
-    /// 只传 MUSIC_U 不够——私有歌单接口会返回 401，需要完整的登录 Cookie 集。
+    /// 取一首歌的可播放地址。
+    /// level: standard|higher|exhigh|lossless|hires。
+    /// 注意：非 VIP 账号请求 lossless/hires 会被服务端降级回 320k MP3，
+    /// 所以返回里带上实际 level/type，让前端知道到底拿到了什么。
     /// </summary>
+    public async Task<string> SongUrlAsync(string songId, string level = "exhigh", int br = 320000)
+    {
+        try
+        {
+            var json = await _http.GetStringAsync(
+                "https://music.163.com/api/song/enhance/player/url?ids=[" +
+                Uri.EscapeDataString(songId) + "]&br=" + br +
+                "&level=" + Uri.EscapeDataString(level));
+
+            using var doc = JsonDocument.Parse(json, JsonOpts);
+            if (doc.RootElement.TryGetProperty("data", out var arr) &&
+                arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() > 0)
+            {
+                var first = arr[0];
+                var url = first.TryGetProperty("url", out var u) ? (u.GetString() ?? "") : "";
+                if (string.IsNullOrEmpty(url))
+                    return "{\"ok\":false,\"error\":\"no url (版权/会员限制)\"}";
+
+                url = url.Replace("http://", "https://");
+                var fee = first.TryGetProperty("fee", out var f) ? f.GetInt32() : 0;
+                var realBr = first.TryGetProperty("br", out var b) ? b.GetInt64() : 0;
+                var type = first.TryGetProperty("type", out var ty) ? (ty.GetString() ?? "") : "";
+                var realLevel = first.TryGetProperty("level", out var lv) ? (lv.GetString() ?? "") : "";
+
+                Log($"song-url {songId}: req={level}/{br} -> br={realBr} type={type} level={realLevel} fee={fee}");
+                return "{\"ok\":true,\"url\":\"" + Esc(url) + "\",\"br\":" + realBr +
+                       ",\"fee\":" + fee + ",\"type\":\"" + Esc(type) +
+                       "\",\"level\":\"" + Esc(realLevel) + "\"}";
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("song-url failed: " + ex.Message);
+        }
+        return "{\"ok\":false,\"error\":\"request failed\"}";
+    }
+
+    // ================= Cookie / 会话 =================
+
+    /// <summary>塞入浏览器里拿到的整串 Cookie（name=value; name2=value2）。</summary>
     public void SetCookies(string cookieHeader)
     {
         var uri = new Uri("https://music.163.com");
@@ -276,39 +334,14 @@ public sealed class NeteaseAuth : IDisposable
         Log($"cookies injected: {count}, hasLogin={HasLogin()}");
     }
 
-    /// <summary>
-    /// 取一首歌的可播放地址。走 enhance/player/url（实测无 Cookie 也能拿到 320k）。
-    /// 返回的 URL 是 http，页面在 https 虚拟域名下，这里统一升成 https 避免混合内容拦截。
-    /// </summary>
-    public async Task<string> SongUrlAsync(string songId)
+    /// <summary>兼容旧的单 Cookie 入口。</summary>
+    public void SetCookie(string musicU) => SetCookies("MUSIC_U=" + (musicU ?? ""));
+
+    public bool HasLogin()
     {
-        try
-        {
-            var json = await _http.GetStringAsync(
-                "https://music.163.com/api/song/enhance/player/url?ids=[" +
-                Uri.EscapeDataString(songId) + "]&br=320000");
-
-            using var doc = JsonDocument.Parse(json, JsonOpts);
-            if (doc.RootElement.TryGetProperty("data", out var arr) &&
-                arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() > 0)
-            {
-                var first = arr[0];
-                var url = first.TryGetProperty("url", out var u) ? (u.GetString() ?? "") : "";
-                if (string.IsNullOrEmpty(url))
-                    return "{\"ok\":false,\"error\":\"no url (版权/会员限制)\"}";
-
-                url = url.Replace("http://", "https://");
-                var fee = first.TryGetProperty("fee", out var f) ? f.GetInt32() : 0;
-                var br = first.TryGetProperty("br", out var b) ? b.GetInt64() : 0;
-                Log($"song-url {songId}: br={br} fee={fee}");
-                return "{\"ok\":true,\"url\":\"" + Esc(url) + "\",\"br\":" + br + ",\"fee\":" + fee + "}";
-            }
-        }
-        catch (Exception ex)
-        {
-            Log("song-url failed: " + ex.Message);
-        }
-        return "{\"ok\":false,\"error\":\"request failed\"}";
+        foreach (Cookie c in _cookies.GetCookies(new Uri("https://music.163.com")))
+            if (c.Name == "MUSIC_U" && !string.IsNullOrEmpty(c.Value)) return true;
+        return false;
     }
 
     /// <summary>把当前登录 Cookie 存盘，下次启动自动恢复。</summary>
@@ -320,7 +353,7 @@ public sealed class NeteaseAuth : IDisposable
             foreach (Cookie cc in _cookies.GetCookies(new Uri("https://music.163.com")))
                 if (!string.IsNullOrEmpty(cc.Value)) parts.Add(cc.Name + "=" + cc.Value);
             if (parts.Count == 0) return;
-            System.IO.File.WriteAllText(path, string.Join("; ", parts));
+            File.WriteAllText(path, string.Join("; ", parts));
             Log($"session saved ({parts.Count} cookies) -> {path}");
         }
         catch (Exception ex) { Log("save session failed: " + ex.Message); }
@@ -331,23 +364,13 @@ public sealed class NeteaseAuth : IDisposable
     {
         try
         {
-            if (!System.IO.File.Exists(path)) return;
-            var txt = System.IO.File.ReadAllText(path);
+            if (!File.Exists(path)) return;
+            var txt = File.ReadAllText(path);
             if (string.IsNullOrWhiteSpace(txt)) return;
             SetCookies(txt);
             Log("session restored, hasLogin=" + HasLogin());
         }
         catch (Exception ex) { Log("load session failed: " + ex.Message); }
-    }
-
-    /// <summary>兼容旧的单 Cookie 入口。</summary>
-    public void SetCookie(string musicU) => SetCookies("MUSIC_U=" + (musicU ?? ""));
-
-    public bool HasLogin()
-    {
-        foreach (Cookie c in _cookies.GetCookies(new Uri("https://music.163.com")))
-            if (c.Name == "MUSIC_U" && !string.IsNullOrEmpty(c.Value)) return true;
-        return false;
     }
 
     // ================= 工具 =================

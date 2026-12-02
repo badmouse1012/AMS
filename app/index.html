@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
@@ -2171,6 +2171,31 @@ html[data-theme="dark"] .set-mini{ background:rgba(255,255,255,.08); }
 }
 .set-mini:disabled{ opacity:.45; pointer-events:none; }
 
+.set-quality{
+  display:flex; flex-wrap:wrap; gap:6px;
+  margin:9px 0 2px;
+}
+.q-btn{
+  border:1px solid var(--line-strong);
+  background:var(--panel-bg-2);
+  color:var(--ink-2);
+  font:inherit;
+  font-size:11px;
+  padding:6px 10px;
+  border-radius:9px;
+  cursor:pointer;
+  transition:all .18s var(--ease);
+}
+.q-btn:hover{ color:var(--ink-1); background:var(--hover); }
+.q-btn.on{
+  color:#fff;
+  background:var(--plat, var(--accent));
+  border-color:transparent;
+  box-shadow:0 6px 16px -8px var(--plat, var(--accent));
+}
+.q-btn.vip-lock{ opacity:.55; }
+.q-btn.vip-lock::after{ content:' F511'; font-size:9px; }
+
 .set-hint{
   margin:9px 0 0;
   font-size:10px;
@@ -2677,6 +2702,22 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
         </div>
 
         <div class="set-block">
+          <div class="set-block-head">
+            <span>音质</span>
+            <em id="setQualityNow">自动</em>
+          </div>
+          <div class="set-quality" id="setQuality">
+            <button type="button" class="q-btn" data-q="auto">自动</button>
+            <button type="button" class="q-btn" data-q="standard">标准</button>
+            <button type="button" class="q-btn" data-q="higher">较高</button>
+            <button type="button" class="q-btn" data-q="exhigh">320k</button>
+            <button type="button" class="q-btn" data-q="lossless">无损</button>
+            <button type="button" class="q-btn" data-q="hires">Hi-Res</button>
+          </div>
+          <p class="set-hint" id="setQualityHint">自动：会员优先 Hi-Res，非会员 320k</p>
+        </div>
+
+        <div class="set-block">
           <div class="set-row">
             <div class="set-row-text">
               <b>自动播放下一首</b>
@@ -3006,8 +3047,31 @@ const settings = {
   downloadDir: '',
   autoplay: true,
   autoScan: true,
-  localFiles: []
+  localFiles: [],
+  quality: 'auto'      // auto | standard | higher | exhigh | lossless | hires
 };
+
+/* 音质档位：auto 会根据账号 VIP 自动挑（VIP 走 hires，否则 320k） */
+const QUALITY_TIERS = {
+  auto:     { label: '自动',      br: 320000, level: 'exhigh',   vip: false },
+  standard: { label: '标准',      br: 128000, level: 'standard', vip: false },
+  higher:   { label: '较高',      br: 192000, level: 'higher',   vip: false },
+  exhigh:   { label: '极高 320k', br: 320000, level: 'exhigh',   vip: false },
+  lossless: { label: '无损',      br: 999000, level: 'lossless', vip: true },
+  hires:    { label: 'Hi-Res',    br: 999000, level: 'hires',    vip: true }
+};
+
+function isVip() {
+  const p = curPlatObj();
+  return !!(p && p.vipType);
+}
+
+/* 当前实际使用的音质档位 */
+function effectiveQuality() {
+  const q = settings.quality || 'auto';
+  if (q !== 'auto' && QUALITY_TIERS[q]) return q;
+  return isVip() ? 'hires' : 'exhigh';
+}
 
 /* ==================================================================
    5b. platforms — every platform keeps its own library, queue,
@@ -4623,6 +4687,7 @@ function onUserData(raw) {
 
   const mine = d.mine || [];
   const collected = d.collected || [];
+  p.vipType = Number(d.vipType) || 0;
   p.realPlaylists = mine.concat(collected);
   p.playlists = p.realPlaylists.map((x) => ({
     id: String(x.id),
@@ -4668,7 +4733,9 @@ function playOnline(song) {
   syncPlayUI();
   setLibTitle(curPlatObj().name + ' · ' + viewTitle());
   paintNowNet(song);
-  host.postMessage(JSON.stringify({ cmd: 'song-url', id: song.netId }));
+  const qid = effectiveQuality();
+  const tier = QUALITY_TIERS[qid] || QUALITY_TIERS.exhigh;
+  host.postMessage(JSON.stringify({ cmd: 'song-url', id: song.netId, level: tier.level, br: tier.br }));
 }
 
 function paintNowNet(song) {
@@ -4906,7 +4973,29 @@ const settingsPanel = $('#settingsPanel');
 let settingsOpen = false;
 let settingsBusy = false;
 
+function paintQuality() {
+  const cur = settings.quality || 'auto';
+  const eff = effectiveQuality();
+  $$('#setQuality .q-btn').forEach((btn) => {
+    const q = btn.dataset.q;
+    btn.classList.toggle('on', q === cur);
+    const tier = QUALITY_TIERS[q];
+    btn.classList.toggle('vip-lock', !!(tier && tier.vip && !isVip()));
+  });
+  const now = $('#setQualityNow');
+  if (now) now.textContent = cur === 'auto'
+    ? '自动 · ' + (QUALITY_TIERS[eff] ? QUALITY_TIERS[eff].label : '')
+    : (QUALITY_TIERS[cur] ? QUALITY_TIERS[cur].label : '');
+  const hint = $('#setQualityHint');
+  if (hint) {
+    hint.textContent = isVip()
+      ? '黑胶会员：可选无损 / Hi-Res（未加密接口可能仍返回 320k）'
+      : '当前账号不是会员：无损 / Hi-Res 会被服务端降级到 320k';
+  }
+}
+
 function paintSettings() {
+  paintQuality();
   $('#setDirPath').textContent = settings.downloadDir || '未设置';
   $('#setDirPath').title = settings.downloadDir || '';
   const n = (settings.localFiles || []).length;
@@ -5142,6 +5231,22 @@ if (host) {
   });
   const ckBtn = document.getElementById('cookieSubmit');
   if (ckBtn) ckBtn.addEventListener('click', submitCookie);
+
+  // 音质切换
+  const qBox = document.getElementById('setQuality');
+  if (qBox) qBox.addEventListener('click', (e) => {
+    const btn = e.target.closest('.q-btn');
+    if (!btn) return;
+    const q = btn.dataset.q;
+    if (!q) return;
+    if (QUALITY_TIERS[q] && QUALITY_TIERS[q].vip && !isVip()) {
+      toast('无损 / Hi-Res 需要黑胶会员账号');
+    }
+    settings.quality = q;
+    paintQuality();
+    saveSettings();
+    toast('音质：' + (q === 'auto' ? '自动' : QUALITY_TIERS[q].label));
+  });
 
   // 点遮罩重新生成过期二维码
   $('#qrMask').addEventListener('click', () => {
