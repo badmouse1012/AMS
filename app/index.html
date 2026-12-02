@@ -3469,7 +3469,7 @@ function renderLocalList() {
 
   el.songList.innerHTML = files.map((f, i) => {
     const mb = (f.size / 1048576).toFixed(1);
-    return `<button class="song local" data-local="${i}">
+    return `<button class="song local" data-local="${i}" data-file="${encodeURIComponent(f.file)}" data-ncm="${f.ncm ? 1 : 0}">
       <span class="idx"><span>${i >= 0 ? i + 1 : "·"}</span></span>
       <span class="cover" style="--cover-bg:linear-gradient(150deg,#a9cbe4,#3e6c92)">
         <svg viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" fill="url(#lg)" opacity="0"/>
@@ -3479,8 +3479,10 @@ function renderLocalList() {
         </svg>
       </span>
       <span class="song-main">
-        <span class="song-title">${f.name}</span>
-        <span class="song-sub">${f.ext.toUpperCase()} · 本地文件</span>
+        <span class="song-title">${f.ncm && f.title ? f.title : f.name}</span>
+        <span class="song-sub">${f.ncm
+          ? ((f.artist || '未知歌手') + ' · NCM 加密')
+          : (f.ext.toUpperCase() + ' · 本地文件')}</span>
       </span>
       <span class="song-dur">${mb} MB</span>
       <span class="song-act" title="定位文件">
@@ -5201,6 +5203,13 @@ if (host) {
         onTracks(m.id, m.data);
         break;
 
+      case 'decode-ncm': {
+        if (!m.ok) { toast('解密失败：' + (m.error || '文件可能已损坏')); break; }
+        toast('已解密：' + (m.title || m.file) + ' (' + (m.format || 'mp3').toUpperCase() + ')');
+        playLocalUrl(m.url, { name: m.title || m.file, ext: (m.format || 'mp3').toUpperCase() });
+        break;
+      }
+
       case 'song-url': {
         if (!netPending || m.id !== netPending.netId) break;
         let d;
@@ -5259,13 +5268,57 @@ if (host) {
 
 paintSettings();
 
-/* local rows: stop the normal play handler, they are not decodable yet */
+/* 本地文件播放：普通音频走 music.local，NCM 先解密 */
+let localPending = null;
+
 el.songList.addEventListener('click', (e) => {
   const row = e.target.closest('.song.local');
   if (!row) return;
   e.stopPropagation();
-  toast('本地播放将在下一步接入音频解码');
+
+  const files = settings.localFiles || [];
+  const idx = Number(row.dataset.local);
+  const f = files[idx];
+  if (!f) return;
+
+  if (row.dataset.ncm === '1') {
+    localPending = f;
+    toast('正在解密 ' + (f.title || f.name) + ' …');
+    host.postMessage(JSON.stringify({
+      cmd: 'decode-ncm', file: f.file, dir: settings.downloadDir
+    }));
+    return;
+  }
+
+  const encoded = encodeURIComponent(f.file);
+  playLocalUrl('https://music.local/' + encoded, f);
 }, true);
+
+function playLocalUrl(url, f) {
+  netSong = {
+    title: f.name || f.file,
+    artist: '本地音乐',
+    album: f.ext ? f.ext.toUpperCase() : '',
+    dur: 0,
+    c: ['#a9cbe4', '#3e6c92'],
+    accent: '#4a7fa8',
+    deep: '#2c5570',
+    art: 'wave',
+    note: '本地文件',
+    badge: '',
+    root: 45,
+    sw: '本地'
+  };
+  state.mode = 'net';
+  state.playing = true;
+  state.t = 0;
+  paintNowNet(netSong);
+  syncPlayUI();
+  netAudio.src = url;
+  netAudio.play()
+    .then(() => { state.playing = true; syncPlayUI(); })
+    .catch(() => { toast('本地文件播放失败'); state.playing = false; syncPlayUI(); });
+}
 
 /* ==================================================================
    16. boot splash — plays the intro clip, then dissolves into the app

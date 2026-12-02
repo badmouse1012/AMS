@@ -355,7 +355,7 @@ public sealed class MainForm : Form
     /* ---------------- settings / local music bridge ---------------- */
 
     private static readonly string[] AudioExt =
-        { ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".wma", ".ape", ".opus" };
+        { ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".wma", ".ape", ".opus", ".ncm" };
 
     private string SettingsPath => Path.Combine(AppDataDir, "settings.json");
 
@@ -417,6 +417,18 @@ public sealed class MainForm : Form
                 case "scan":
                     {
                         var path = root.TryGetProperty("path", out var pEl) ? pEl.GetString() : null;
+                        // 把音乐目录映射成 music.local，audio 元素才能读到本地文件
+                        if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                        {
+                            try
+                            {
+                                _web.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                                    "music.local", path,
+                                    Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
+                                Note("music.local -> " + path);
+                            }
+                            catch (Exception ex) { Note("music mapping failed: " + ex.Message); }
+                        }
                         Post(new
                         {
                             cmd = "scan-result",
@@ -508,6 +520,51 @@ public sealed class MainForm : Form
                             });
                         };
                         lw.Show(this);   // 非模态：ShowDialog 会阻塞 WebView2 的初始化
+                    }
+                    break;
+
+                case "decode-ncm":
+                    {
+                        var file = root.TryGetProperty("file", out var fEl) ? fEl.GetString() : null;
+                        var dir = root.TryGetProperty("dir", out var dEl) ? dEl.GetString() : null;
+                        if (string.IsNullOrEmpty(file)) break;
+                        _ = Task.Run(() =>
+                        {
+                            try
+                            {
+                                var full = Path.Combine(dir ?? "", file!);
+                                var ncm = NcmDecoder.Decode(full);
+                                if (ncm == null || ncm.Audio.Length == 0)
+                                {
+                                    Post(new { cmd = "decode-ncm", file, ok = false, error = "解密失败" });
+                                    return;
+                                }
+                                var outDir = Path.Combine(AppContext.BaseDirectory, "app", "decoded");
+                                Directory.CreateDirectory(outDir);
+                                var hash = Convert.ToHexString(
+                                    System.Security.Cryptography.MD5.HashData(
+                                        System.Text.Encoding.UTF8.GetBytes(full + ncm.Audio.Length))).Substring(0, 16);
+                                var outName = hash + "." + (ncm.Format is { Length: > 0 } fmt ? fmt : "mp3");
+                                var outPath = Path.Combine(outDir, outName);
+                                if (!File.Exists(outPath) || new FileInfo(outPath).Length != ncm.Audio.Length)
+                                    File.WriteAllBytes(outPath, ncm.Audio);
+
+                                Post(new
+                                {
+                                    cmd = "decode-ncm",
+                                    file,
+                                    ok = true,
+                                    url = "https://ams.local/decoded/" + outName,
+                                    title = ncm.Title,
+                                    artist = ncm.Artist,
+                                    format = ncm.Format
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                Post(new { cmd = "decode-ncm", file, ok = false, error = ex.Message });
+                            }
+                        });
                     }
                     break;
 
@@ -631,13 +688,33 @@ public sealed class MainForm : Form
                 .Take(300);
             foreach (var f in files)
             {
-                list.Add(new
+                var ext = f.Extension.TrimStart('.').ToLowerInvariant();
+                if (ext == "ncm")
                 {
-                    name = Path.GetFileNameWithoutExtension(f.Name),
-                    file = f.Name,
-                    ext = f.Extension.TrimStart('.').ToLowerInvariant(),
-                    size = f.Length
-                });
+                    var meta = NcmDecoder.ReadInfo(f.FullName);
+                    list.Add(new
+                    {
+                        name = meta?.Title is { Length: > 0 } t ? t : Path.GetFileNameWithoutExtension(f.Name),
+                        file = f.Name,
+                        ext,
+                        size = f.Length,
+                        ncm = true,
+                        title = meta?.Title ?? "",
+                        artist = meta?.Artist ?? "",
+                        album = meta?.Album ?? ""
+                    });
+                }
+                else
+                {
+                    list.Add(new
+                    {
+                        name = Path.GetFileNameWithoutExtension(f.Name),
+                        file = f.Name,
+                        ext,
+                        size = f.Length,
+                        ncm = false
+                    });
+                }
             }
         }
         catch { }
