@@ -14,6 +14,7 @@ public sealed class MainForm : Form
 {
     private readonly WebView2 _web = new();
     private readonly NeteaseAuth _netease = new();
+    private CoreWebView2Environment? _env;
     private readonly StringBuilder _log = new();
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
@@ -196,6 +197,7 @@ public sealed class MainForm : Form
                 }
             }
             Note("controller ready");
+            _env = env;   // 登录窗口复用同一个环境，避免第二个浏览器进程卡死
 
             var core = _web.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -477,7 +479,8 @@ public sealed class MainForm : Form
 
                 case "open-login-window":
                     {
-                        var lw = new LoginWindow(Path.Combine(AppDataDir, "login"));
+                        if (_env == null) { Note("login-window: env not ready"); break; }
+                        var lw = new LoginWindow(_env, Path.Combine(AppDataDir, "login"));
                         lw.CookieFound += (_, cu) =>
                         {
                             Note("login-window got MUSIC_U len=" + cu.Length);
@@ -496,7 +499,7 @@ public sealed class MainForm : Form
                                 }
                             });
                         };
-                        lw.ShowDialog(this);
+                        lw.Show(this);   // 非模态：ShowDialog 会阻塞 WebView2 的初始化
                     }
                     break;
 
