@@ -23,6 +23,10 @@ AMS 客户端  ──GET──▶  https://你的域名/ams-notice.json
 
 ## 一、三种托管方式（按省心程度排序）
 
+> **面向国内用户请直接看 [OSS-NOTICE.md](OSS-NOTICE.md)**：
+> 对象存储默认域名免备案、国内速度快、月成本几毛钱。
+> Cloudflare Pages / GitHub Pages 在国内会被墙或极慢，只适合海外用户。
+
 ### 方案 A：对象存储 / 静态托管（最推荐）
 
 零运维、零攻击面、通常免费额度够用：
