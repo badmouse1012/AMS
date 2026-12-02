@@ -21,3 +21,13 @@ app/splashframes/
 .vs/
 o.txt
 e.txt
+
+# ---- local config / credentials (never commit) ----
+.env
+.env.*
+config.local.json
+*.pem
+*.key
+*.pfx
+*.db
+*.sqlite
