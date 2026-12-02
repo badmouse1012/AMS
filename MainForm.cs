@@ -174,7 +174,8 @@ public sealed class MainForm : Form
             CoreWebView2Environment env;
             try
             {
-                env = await CoreWebView2Environment.CreateAsync(null, dataDir);
+                var envOpts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+                env = await CoreWebView2Environment.CreateAsync(null, dataDir, envOpts);
                 await _web.EnsureCoreWebView2Async(env);
             }
             catch (Exception exEnv)
