@@ -618,21 +618,24 @@ public sealed class MainForm : Form
 
                 case "song-url":
                     {
+                        // 参数必须在 using(doc) 释放前取好，不能把 root 带进 Task.Run
                         var sid = root.TryGetProperty("id", out var sidEl) ? sidEl.GetString() : null;
                         if (string.IsNullOrEmpty(sid)) break;
+                        var lvq = root.TryGetProperty("level", out var lvEl) ? lvEl.GetString() : "exhigh";
+                        var brq = root.TryGetProperty("br", out var brEl) &&
+                                  brEl.ValueKind == System.Text.Json.JsonValueKind.Number
+                            ? brEl.GetInt32() : 320000;
+                        Note($"song-url cmd sid={sid} level={lvq} br={brq}");
                         _ = Task.Run(async () =>
                         {
                             try
                             {
-                                var lv = root.TryGetProperty("level", out var lvEl) ? lvEl.GetString() : "exhigh";
-                                var brq = root.TryGetProperty("br", out var brEl) &&
-                                          brEl.ValueKind == System.Text.Json.JsonValueKind.Number
-                                    ? brEl.GetInt32() : 320000;
-                                var data = await _netease.SongUrlAsync(sid!, lv ?? "exhigh", brq);
+                                var data = await _netease.SongUrlAsync(sid!, lvq ?? "exhigh", brq);
                                 Post(new { cmd = "song-url", id = sid, data });
                             }
                             catch (Exception ex)
                             {
+                                Note("song-url failed: " + ex.Message);
                                 Post(new { cmd = "song-url", id = sid, data = "{\"ok\":false,\"error\":\"" + ex.Message + "\"}" });
                             }
                         });

@@ -3801,9 +3801,11 @@ el.songList.addEventListener('click', (e) => {
   // 真实歌单里的在线曲目：取回歌曲对象，走在线播放
   if (!Number.isFinite(i) || i < 0) {
     const vidx = Number(row.dataset.vidx);
-    const song = viewSongs()[vidx];
-    if (song && song.netId) { playOnline(song); return; }
-    toast('这首歌暂时播放不了');
+    const list = viewSongs();
+    const song = list[vidx];
+    if (!song) { toast('歌单还在加载，请稍等'); return; }
+    if (!song.netId) { toast('这首歌没有可用的音源 ID'); return; }
+    playOnline(song);
     return;
   }
 
