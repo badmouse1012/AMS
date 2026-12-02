@@ -524,6 +524,16 @@ public sealed class MainForm : Form
                     }
                     break;
 
+                case "get-notice":
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            var json = await FetchNoticeAsync();
+                            Post(new { cmd = "notice", data = json });
+                        });
+                    }
+                    break;
+
                 case "clean-cache":
                     {
                         _ = Task.Run(() =>
@@ -770,6 +780,59 @@ public sealed class MainForm : Form
         }
         catch { }
         return list;
+    }
+
+    /// <summary>
+    /// 拉公告：settings.noticeUrl 优先（远程实时更新），失败回退本地缓存。
+    /// 返回原始 JSON 字符串，前端自己解析。
+    /// </summary>
+    private async Task<string?> FetchNoticeAsync()
+    {
+        var cachePath = Path.Combine(AppDataDir, "notice.json");
+        string? url = null;
+
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(SettingsPath));
+                if (doc.RootElement.TryGetProperty("noticeUrl", out var u))
+                    url = u.GetString();
+            }
+        }
+        catch { }
+
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+                http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "AMS/" + Application.ProductVersion);
+                var json = await http.GetStringAsync(url);
+                if (!string.IsNullOrWhiteSpace(json) && json.Length < 200_000)
+                {
+                    try { Directory.CreateDirectory(AppDataDir); File.WriteAllText(cachePath, json); } catch { }
+                    Note("notice fetched from " + url);
+                    return json;
+                }
+            }
+            catch (Exception ex)
+            {
+                Note("notice fetch failed: " + ex.Message);
+            }
+        }
+
+        try
+        {
+            if (File.Exists(cachePath))
+            {
+                var cached = File.ReadAllText(cachePath);
+                if (!string.IsNullOrWhiteSpace(cached)) return cached;
+            }
+        }
+        catch { }
+
+        return null;
     }
 
     protected override void WndProc(ref Message m)
