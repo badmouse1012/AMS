@@ -15,7 +15,8 @@ public static class NcmDecoder
 {
     private static readonly byte[] Magic = { 0x43, 0x54, 0x45, 0x4E, 0x46, 0x44, 0x41, 0x4D }; // CTENFDAM
     private static readonly byte[] AesKey = Encoding.ASCII.GetBytes("hzHRAmso5kInbaxW");
-    private static readonly byte[] MetaPrefix = { 0x6D, 0x75, 0x73, 0x69, 0x63 };                 // "music"
+    private static readonly byte[] MetaPrefix = { 0x6D, 0x75, 0x73, 0x69, 0x63 };
+    private const string MetaKeyPrefix = "163 key(Don't modify):";                 // "music"
     private static readonly byte[] KeyPrefix = Encoding.ASCII.GetBytes("neteasecloudmusic");
 
     public sealed class Info
@@ -58,10 +59,8 @@ public static class NcmDecoder
             var metaLen = br.ReadInt32();
             if (metaLen <= 0 || metaLen > 1024 * 1024) return null;
             var metaData = br.ReadBytes(metaLen);
-            for (var i = 0; i < metaData.Length; i++) metaData[i] ^= 0x63;
-            var metaBytes = Convert.FromBase64String(Encoding.UTF8.GetString(metaData, 0, metaData.Length).Trim());
-            metaBytes = AesDecrypt(metaBytes);
-            var metaJson = Encoding.UTF8.GetString(metaBytes, MetaPrefix.Length, metaBytes.Length - MetaPrefix.Length);
+            var metaJson = MetaJsonFrom(metaData);
+            if (metaJson == null) return null;
 
             var info = new Info();
             ParseMeta(metaJson, info);
@@ -94,11 +93,10 @@ public static class NcmDecoder
 
             // ---- 元信息 ----
             var metaLen = br.ReadInt32();
+            if (metaLen <= 0 || metaLen > 1024 * 1024) return null;
             var metaData = br.ReadBytes(metaLen);
-            for (var i = 0; i < metaData.Length; i++) metaData[i] ^= 0x63;
-            var metaBytes = Convert.FromBase64String(Encoding.UTF8.GetString(metaData, 0, metaData.Length).Trim());
-            metaBytes = AesDecrypt(metaBytes);
-            var metaJson = Encoding.UTF8.GetString(metaBytes, MetaPrefix.Length, metaBytes.Length - MetaPrefix.Length);
+            var metaJson = MetaJsonFrom(metaData);
+            if (metaJson == null) return null;
 
             var info = new Info();
             ParseMeta(metaJson, info);
@@ -140,6 +138,28 @@ public static class NcmDecoder
             if (audio[0] == 0x4F && audio[1] == 0x67 && audio[2] == 0x67 && audio[3] == 0x53) return "ogg";
         }
         return "mp3";
+    }
+
+
+    private static string? MetaJsonFrom(byte[] metaData)
+    {
+        try
+        {
+            for (var i = 0; i < metaData.Length; i++) metaData[i] ^= 0x63;
+            var text = Encoding.UTF8.GetString(metaData).Trim();
+            if (text.StartsWith(MetaKeyPrefix)) text = text.Substring(MetaKeyPrefix.Length);
+            var bytes = Convert.FromBase64String(text);
+            bytes = AesDecrypt(bytes);
+            var start = MetaPrefix.Length;
+            while (start < bytes.Length && bytes[start] != (byte)'{') start++;
+            if (start >= bytes.Length) return null;
+            return Encoding.UTF8.GetString(bytes, start, bytes.Length - start);
+        }
+        catch (Exception ex)
+        {
+            LoginWindow.Log("ncm meta parse failed: " + ex.Message);
+            return null;
+        }
     }
 
     private static void ParseMeta(string json, Info info)

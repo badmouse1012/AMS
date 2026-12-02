@@ -2718,6 +2718,28 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
         </div>
 
         <div class="set-block">
+          <div class="set-block-head">
+            <span>解密缓存</span>
+            <em id="setCacheSize">—</em>
+          </div>
+          <div class="set-row">
+            <div class="set-row-text">
+              <b>自动清理</b>
+              <small>每次播放结束后删除解密出来的音频文件</small>
+            </div>
+            <label class="set-switch">
+              <input type="checkbox" id="setAutoClean">
+              <span class="sw-track"></span>
+            </label>
+          </div>
+          <div class="set-dir">
+            <span class="set-path" id="setCachePath">app\decoded</span>
+            <button class="set-mini" id="setCleanNow" type="button">立即清理</button>
+          </div>
+          <p class="set-hint">NCM 解密后的 mp3/flac 会缓存在这里，方便重复播放</p>
+        </div>
+
+        <div class="set-block">
           <div class="set-row">
             <div class="set-row-text">
               <b>自动播放下一首</b>
@@ -3048,7 +3070,8 @@ const settings = {
   autoplay: true,
   autoScan: true,
   localFiles: [],
-  quality: 'auto'      // auto | standard | higher | exhigh | lossless | hires
+  quality: 'auto',     // auto | standard | higher | exhigh | lossless | hires
+  autoCleanCache: false  // 解密缓存：关掉时保留，开启后每次播放结束清理
 };
 
 /* 音质档位：auto 会根据账号 VIP 自动挑（VIP 走 hires，否则 320k） */
@@ -3367,6 +3390,14 @@ function rowHTML(s, index, active, vidx) {
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0 4-4m-4 4-4-4"/><path d="M5 18h14"/></svg>
     </span>
   </button>`;
+}
+
+function fmtBytes(n) {
+  if (!n) return '0 B';
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
 }
 
 const VIEW_TITLE = { all: '灵感精选', recent: '最近播放', fav: '我的收藏', local: '本地音乐' };
@@ -4994,6 +5025,9 @@ function paintQuality() {
       ? '黑胶会员：可选无损 / Hi-Res（未加密接口可能仍返回 320k）'
       : '当前账号不是会员：无损 / Hi-Res 会被服务端降级到 320k';
   }
+
+  const autoClean = $('#setAutoClean');
+  if (autoClean) autoClean.checked = !!settings.autoCleanCache;
 }
 
 function paintSettings() {
@@ -5203,6 +5237,19 @@ if (host) {
         onTracks(m.id, m.data);
         break;
 
+      case 'cache-size': {
+        const el2 = document.getElementById('setCacheSize');
+        if (el2) el2.textContent = (m.count || 0) + ' 个 · ' + fmtBytes(m.bytes || 0);
+        break;
+      }
+
+      case 'cache-cleaned': {
+        const el2 = document.getElementById('setCacheSize');
+        if (el2) el2.textContent = '0 个 · 0 B';
+        toast('缓存已清理：' + (m.count || 0) + ' 个文件，释放 ' + fmtBytes(m.freed || 0));
+        break;
+      }
+
       case 'decode-ncm': {
         if (!m.ok) { toast('解密失败：' + (m.error || '文件可能已损坏')); break; }
         toast('已解密：' + (m.title || m.file) + ' (' + (m.format || 'mp3').toUpperCase() + ')');
@@ -5233,6 +5280,20 @@ if (host) {
   // Cookie 登录入口
   const qrAlt = document.getElementById('qrAltBtn');
   if (qrAlt) qrAlt.addEventListener('click', showCookieMode);
+  // 解密缓存
+  const acBox = document.getElementById('setAutoClean');
+  if (acBox) acBox.addEventListener('change', () => {
+    settings.autoCleanCache = acBox.checked;
+    saveSettings();
+    toast(acBox.checked ? '播放结束后会自动清理解密缓存' : '解密缓存将保留');
+  });
+
+  const cleanBtn = document.getElementById('setCleanNow');
+  if (cleanBtn) cleanBtn.addEventListener('click', () => {
+    host.postMessage(JSON.stringify({ cmd: 'clean-cache' }));
+  });
+  host.postMessage(JSON.stringify({ cmd: 'cache-size' }));
+
   const openBtn = document.getElementById('cookieOpen');
   if (openBtn) openBtn.addEventListener('click', () => {
     if (!host) { toast('桌面版才支持'); return; }

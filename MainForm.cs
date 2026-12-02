@@ -523,6 +523,53 @@ public sealed class MainForm : Form
                     }
                     break;
 
+                case "clean-cache":
+                    {
+                        _ = Task.Run(() =>
+                        {
+                            long freed = 0;
+                            var count = 0;
+                            try
+                            {
+                                var dir = Path.Combine(AppContext.BaseDirectory, "app", "decoded");
+                                if (Directory.Exists(dir))
+                                {
+                                    foreach (var f in Directory.GetFiles(dir))
+                                    {
+                                        try
+                                        {
+                                            freed += new FileInfo(f).Length;
+                                            File.Delete(f);
+                                            count++;
+                                        }
+                                        catch { }
+                                    }
+                                }
+                            }
+                            catch { }
+                            Post(new { cmd = "cache-cleaned", count, freed });
+                        });
+                    }
+                    break;
+
+                case "cache-size":
+                    {
+                        long total = 0;
+                        var count = 0;
+                        try
+                        {
+                            var dir = Path.Combine(AppContext.BaseDirectory, "app", "decoded");
+                            if (Directory.Exists(dir))
+                                foreach (var f in Directory.GetFiles(dir))
+                                {
+                                    try { total += new FileInfo(f).Length; count++; } catch { }
+                                }
+                        }
+                        catch { }
+                        Post(new { cmd = "cache-size", count, bytes = total });
+                    }
+                    break;
+
                 case "decode-ncm":
                     {
                         var file = root.TryGetProperty("file", out var fEl) ? fEl.GetString() : null;
