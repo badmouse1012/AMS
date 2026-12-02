@@ -197,6 +197,7 @@ public sealed class MainForm : Form
                 }
             }
             Note("controller ready");
+            try { _netease.LoadSession(Path.Combine(AppDataDir, "netease.session")); } catch { }
             _env = env;   // 登录窗口复用同一个环境，避免第二个浏览器进程卡死
 
             var core = _web.CoreWebView2;
@@ -484,12 +485,13 @@ public sealed class MainForm : Form
                         lw.CookieFound += (_, cu) =>
                         {
                             Note("login-window got MUSIC_U len=" + cu.Length);
-                            _netease.SetCookie(cu);
+                            _netease.SetCookies(cu);
                             _ = Task.Run(async () =>
                             {
                                 try
                                 {
                                     var data = await _netease.UserDataAsync();
+                                    try { _netease.SaveSession(Path.Combine(AppDataDir, "netease.session")); } catch { }
                                     Note("login-window user-data len=" + data.Length);
                                     try
                                     {
@@ -517,10 +519,11 @@ public sealed class MainForm : Form
                         {
                             try
                             {
-                                _netease.SetCookie(cu!);
+                                _netease.SetCookies(cu!);
                                 Note("login-cookie hasLogin=" + _netease.HasLogin());
                                 var data = await _netease.UserDataAsync();
                                 Note("login-cookie result len=" + data.Length);
+                                try { _netease.SaveSession(Path.Combine(AppDataDir, "netease.session")); } catch { }
                                 Post(new { cmd = "user-data", data });
                             }
                             catch (Exception ex)
@@ -540,6 +543,7 @@ public sealed class MainForm : Form
                             var data = await _netease.UserDataAsync();
                             Note("user-data result len=" + data.Length + " -> " +
                                  (data.Length > 160 ? data.Substring(0, 160) : data));
+                            try { _netease.SaveSession(Path.Combine(AppDataDir, "netease.session")); } catch { }
                             Post(new { cmd = "user-data", data });
                         }
                         catch (Exception ex)

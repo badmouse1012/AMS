@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
@@ -160,17 +160,21 @@ public sealed class LoginWindow : Form
         try
         {
             var cookies = await core.CookieManager.GetCookiesAsync("https://music.163.com");
+            var parts = new System.Collections.Generic.List<string>();
+            var hasLogin = false;
             foreach (var c in cookies)
             {
-                if (c.Name == "MUSIC_U" && !string.IsNullOrEmpty(c.Value))
-                {
-                    _found = true;
-                    _poll.Stop();
-                    Log("MUSIC_U found, len=" + c.Value.Length);
-                    CookieFound?.Invoke(this, c.Value);
-                    Close();
-                    return;
-                }
+                if (string.IsNullOrEmpty(c.Name) || string.IsNullOrEmpty(c.Value)) continue;
+                parts.Add(c.Name + "=" + c.Value);
+                if (c.Name == "MUSIC_U") hasLogin = true;
+            }
+            if (hasLogin)
+            {
+                _found = true;
+                _poll.Stop();
+                Log("cookies captured: " + parts.Count + " entries");
+                CookieFound?.Invoke(this, string.Join("; ", parts));
+                Close();
             }
         }
         catch (Exception ex)
