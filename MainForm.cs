@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -508,6 +508,25 @@ public sealed class MainForm : Form
                             });
                         };
                         lw.Show(this);   // 非模态：ShowDialog 会阻塞 WebView2 的初始化
+                    }
+                    break;
+
+                case "song-url":
+                    {
+                        var sid = root.TryGetProperty("id", out var sidEl) ? sidEl.GetString() : null;
+                        if (string.IsNullOrEmpty(sid)) break;
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var data = await _netease.SongUrlAsync(sid!);
+                                Post(new { cmd = "song-url", id = sid, data });
+                            }
+                            catch (Exception ex)
+                            {
+                                Post(new { cmd = "song-url", id = sid, data = "{\"ok\":false,\"error\":\"" + ex.Message + "\"}" });
+                            }
+                        });
                     }
                     break;
 

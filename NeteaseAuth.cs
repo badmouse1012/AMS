@@ -276,6 +276,41 @@ public sealed class NeteaseAuth : IDisposable
         Log($"cookies injected: {count}, hasLogin={HasLogin()}");
     }
 
+    /// <summary>
+    /// 取一首歌的可播放地址。走 enhance/player/url（实测无 Cookie 也能拿到 320k）。
+    /// 返回的 URL 是 http，页面在 https 虚拟域名下，这里统一升成 https 避免混合内容拦截。
+    /// </summary>
+    public async Task<string> SongUrlAsync(string songId)
+    {
+        try
+        {
+            var json = await _http.GetStringAsync(
+                "https://music.163.com/api/song/enhance/player/url?ids=[" +
+                Uri.EscapeDataString(songId) + "]&br=320000");
+
+            using var doc = JsonDocument.Parse(json, JsonOpts);
+            if (doc.RootElement.TryGetProperty("data", out var arr) &&
+                arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() > 0)
+            {
+                var first = arr[0];
+                var url = first.TryGetProperty("url", out var u) ? (u.GetString() ?? "") : "";
+                if (string.IsNullOrEmpty(url))
+                    return "{\"ok\":false,\"error\":\"no url (版权/会员限制)\"}";
+
+                url = url.Replace("http://", "https://");
+                var fee = first.TryGetProperty("fee", out var f) ? f.GetInt32() : 0;
+                var br = first.TryGetProperty("br", out var b) ? b.GetInt64() : 0;
+                Log($"song-url {songId}: br={br} fee={fee}");
+                return "{\"ok\":true,\"url\":\"" + Esc(url) + "\",\"br\":" + br + ",\"fee\":" + fee + "}";
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("song-url failed: " + ex.Message);
+        }
+        return "{\"ok\":false,\"error\":\"request failed\"}";
+    }
+
     /// <summary>把当前登录 Cookie 存盘，下次启动自动恢复。</summary>
     public void SaveSession(string path)
     {
