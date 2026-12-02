@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
@@ -81,7 +81,11 @@ public sealed class LoginWindow : Form
             core.Settings.AreDevToolsEnabled = false;
 
             core.NavigationStarting += (_, a) => Log("nav-start " + a.Uri);
-            core.NavigationCompleted += (_, a) => Log("nav-done ok=" + a.IsSuccess + " err=" + a.WebErrorStatus);
+            core.NavigationCompleted += (_, a) =>
+            {
+                Log("nav-done ok=" + a.IsSuccess + " err=" + a.WebErrorStatus);
+                if (a.IsSuccess) _ = GoToLoginEntryAsync();
+            };
             core.DOMContentLoaded += (_, _) => Log("dom-ready title=" + core.DocumentTitle);
             core.ProcessFailed += (_, a) => Log("process-failed " + a.ProcessFailedKind);
             core.WebResourceResponseReceived += (_, a) =>
@@ -108,6 +112,43 @@ public sealed class LoginWindow : Form
             MessageBox.Show(this, "登录窗口初始化失败：" + ex.Message, "AMS",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             Close();
+        }
+    }
+
+    /// <summary>
+    /// 页面加载完后自动落到登录入口：优先点页面上的「登录」，找不到就跳 #/login 路由。
+    /// </summary>
+    private async Task GoToLoginEntryAsync()
+    {
+        var core = _web.CoreWebView2;
+        if (core == null) return;
+        try
+        {
+            await Task.Delay(900);   // 等 SPA 渲染导航栏
+
+            const string js = @"
+(function () {
+  try {
+    var links = Array.prototype.slice.call(document.querySelectorAll('a, .u-btn, .s-fc7'));
+    for (var i = 0; i < links.length; i++) {
+      var el = links[i];
+      var t = (el.textContent || '').trim();
+      if (t === '登录' || t === '登录/注册' || t === '立即登录') {
+        el.click();
+        return 'clicked:' + t;
+      }
+    }
+    if (location.hash.indexOf('/login') < 0) { location.hash = '#/login'; return 'hash'; }
+    return 'none';
+  } catch (e) { return 'err:' + e.message; }
+})()";
+
+            var r = await core.ExecuteScriptAsync(js);
+            Log("login-entry -> " + r);
+        }
+        catch (Exception ex)
+        {
+            Log("login-entry fail: " + ex.Message);
         }
     }
 

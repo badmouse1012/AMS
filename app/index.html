@@ -3403,7 +3403,7 @@ function renderLocalList() {
   el.songList.innerHTML = files.map((f, i) => {
     const mb = (f.size / 1048576).toFixed(1);
     return `<button class="song local" data-local="${i}">
-      <span class="idx"><span>${i + 1}</span></span>
+      <span class="idx"><span>${i >= 0 ? i + 1 : "·"}</span></span>
       <span class="cover" style="--cover-bg:linear-gradient(150deg,#a9cbe4,#3e6c92)">
         <svg viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" fill="url(#lg)" opacity="0"/>
           <path d="M17 30V15l11-2.4v12.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -4549,8 +4549,12 @@ function renderRailPlaylists() {
   const list = ensurePlaylists(p);
   host.innerHTML = list.map((pl) => {
     const on = state.view === 'pl:' + pl.id ? ' is-active' : '';
+    // 真实歌单（来自接口）没有 ids，只有 count；mock 歌单才有 ids
+    const n = pl.real
+      ? (Number(pl.count) || 0)
+      : (Array.isArray(pl.ids) ? pl.ids.length : 0);
     return `<button class="rail-item${on}" data-playlist="${pl.id}">` +
-      `<span class="dot"></span><span>${pl.name}</span><em>${pl.ids.length}</em></button>`;
+      `<span class="dot"></span><span>${pl.name}</span><em>${n}</em></button>`;
   }).join('');
 }
 

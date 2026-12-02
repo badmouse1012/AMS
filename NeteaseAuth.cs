@@ -130,16 +130,17 @@ public sealed class NeteaseAuth : IDisposable
     /// <summary>取某个歌单的曲目（返回前端能直接渲染的数组）。</summary>
     public async Task<string> PlaylistTracksAsync(string playlistId)
     {
+        // 旧接口 /api/playlist/detail 已废弃（返回 20001），v3 才是现在能用的
         var json = await _http.GetStringAsync(
-            "https://music.163.com/api/playlist/detail?id=" + Uri.EscapeDataString(playlistId));
+            "https://music.163.com/api/v3/playlist/detail?id=" + Uri.EscapeDataString(playlistId) + "&n=1000");
 
         var sb = new System.Text.StringBuilder();
         sb.Append("{\"ok\":true,\"tracks\":[");
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("result", out var res) &&
-                res.TryGetProperty("tracks", out var tracks) &&
+            if (doc.RootElement.TryGetProperty("playlist", out var pl) &&
+                pl.TryGetProperty("tracks", out var tracks) &&
                 tracks.ValueKind == JsonValueKind.Array)
             {
                 var first = true;
@@ -147,17 +148,27 @@ public sealed class NeteaseAuth : IDisposable
                 {
                     var id = t.TryGetProperty("id", out var i2) ? i2.ToString() : "";
                     var name = t.TryGetProperty("name", out var n2) ? (n2.GetString() ?? "") : "";
-                    var dur = t.TryGetProperty("duration", out var d2) ? d2.GetInt64() : 0;
+
+                    // v3 接口用 dt / ar / al，旧接口用 duration / artists / album
+                    var dur = t.TryGetProperty("dt", out var d2) ? d2.GetInt64()
+                            : t.TryGetProperty("duration", out var d3) ? d3.GetInt64() : 0;
+
                     string artist = "";
-                    if (t.TryGetProperty("artists", out var arts) && arts.ValueKind == JsonValueKind.Array)
+                    var artistsEl = t.TryGetProperty("ar", out var arEl) && arEl.ValueKind == JsonValueKind.Array
+                        ? arEl
+                        : (t.TryGetProperty("artists", out var arEl2) && arEl2.ValueKind == JsonValueKind.Array ? arEl2 : default);
+                    if (artistsEl.ValueKind == JsonValueKind.Array)
                     {
                         var names = new System.Collections.Generic.List<string>();
-                        foreach (var a in arts.EnumerateArray())
+                        foreach (var a in artistsEl.EnumerateArray())
                             if (a.TryGetProperty("name", out var an)) names.Add(an.GetString() ?? "");
                         artist = string.Join(" / ", names);
                     }
+
                     string album = "";
-                    if (t.TryGetProperty("album", out var alb) && alb.TryGetProperty("name", out var an2))
+                    if (t.TryGetProperty("al", out var alEl) && alEl.TryGetProperty("name", out var alName))
+                        album = alName.GetString() ?? "";
+                    else if (t.TryGetProperty("album", out var alb) && alb.TryGetProperty("name", out var an2))
                         album = an2.GetString() ?? "";
 
                     if (!first) sb.Append(',');

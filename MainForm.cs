@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -491,6 +491,12 @@ public sealed class MainForm : Form
                                 {
                                     var data = await _netease.UserDataAsync();
                                     Note("login-window user-data len=" + data.Length);
+                                    try
+                                    {
+                                        File.WriteAllText(
+                                            Path.Combine(AppContext.BaseDirectory, "userdata.json"), data);
+                                    }
+                                    catch { }
                                     Post(new { cmd = "user-data", data });
                                 }
                                 catch (Exception ex)
@@ -552,6 +558,8 @@ public sealed class MainForm : Form
                             try
                             {
                                 var tracks = await _netease.PlaylistTracksAsync(pid);
+                                Note("pl-tracks id=" + pid + " len=" + tracks.Length + " head=" +
+                                     (tracks.Length > 240 ? tracks.Substring(0, 240) : tracks));
                                 Post(new { cmd = "pl-tracks", id = pid, data = tracks });
                             }
                             catch (Exception ex)
