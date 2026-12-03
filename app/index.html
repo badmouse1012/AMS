@@ -2090,6 +2090,12 @@ html[data-theme="dark"] .close-panel{
   background:linear-gradient(150deg, #ff9dc4, #ff5f96);
   box-shadow:0 12px 24px -12px rgba(255,86,146,.7);
 }
+.close-btn.tray2{
+  color:var(--ink-2);
+  background:var(--panel-bg-2);
+  box-shadow:0 0 0 1px var(--line-strong) inset;
+}
+.close-btn.tray2:hover{ color:var(--ink-1); }
 .close-btn.quit{
   color:var(--ink-2);
   background:var(--panel-bg-2);
@@ -2989,9 +2995,13 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
       <h2 class="close-title">要退到哪里？</h2>
       <p class="close-sub">留在托盘可以继续播放，随时双击图标回来。</p>
       <div class="close-actions">
-        <button class="close-btn tray" id="closeTray" type="button">
+        <button class="close-btn tray" id="closeMin" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><rect x="3" y="5" width="18" height="14" rx="2.4"/></svg>
+          <span>最小化到任务栏</span>
+        </button>
+        <button class="close-btn tray2" id="closeTray" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/><path d="M12 4v10m0 0 4-4m-4 4-4-4"/></svg>
-          <span>最小化到托盘</span>
+          <span>收进托盘</span>
         </button>
         <button class="close-btn quit" id="closeQuit" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
@@ -5601,6 +5611,13 @@ function closeCloseChoice() {
 function decideClose(kind) {
   closeCloseChoice();
 
+  if (kind === 'min') {
+    setTimeout(() => {
+      try { if (host) host.postMessage('min'); } catch { }
+    }, 150);
+    return;
+  }
+
   if (kind === 'tray') {
     // 先提示用户去哪找，再隐藏窗口
     toast('已最小化到托盘 · 点任务栏右下角 ^ 找回我');
@@ -5615,6 +5632,7 @@ function decideClose(kind) {
   }, 180);
 }
 
+$('#closeMin').addEventListener('click', () => decideClose('min'));
 $('#closeTray').addEventListener('click', () => decideClose('tray'));
 $('#closeQuit').addEventListener('click', () => decideClose('quit'));
 $('#closeCancel').addEventListener('click', closeCloseChoice);

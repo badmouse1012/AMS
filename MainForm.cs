@@ -118,6 +118,24 @@ public sealed class MainForm : Form
         // own the screen while WebView2 boots in the background
     }
 
+    /// <summary>托盘专用图标：优先读 ams.ico 文件，退回 exe 内嵌。</summary>
+    private Icon GetTrayIcon()
+    {
+        try
+        {
+            var p = Path.Combine(AppContext.BaseDirectory, "ams.ico");
+            if (File.Exists(p)) return new Icon(p, 32, 32);
+        }
+        catch { }
+        try
+        {
+            var i = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            if (i != null) return i;
+        }
+        catch { }
+        return SystemIcons.Application;
+    }
+
     /// <summary>托盘图标：双击恢复窗口，右键菜单可显示/彻底退出。</summary>
     private void SetupTray()
     {
@@ -134,7 +152,7 @@ public sealed class MainForm : Form
 
             _tray = new NotifyIcon
             {
-                Icon = Icon ?? SystemIcons.Application,
+                Icon = GetTrayIcon(),
                 Text = "AMS · I MISS",
                 Visible = false,
                 ContextMenuStrip = menu
@@ -157,7 +175,7 @@ public sealed class MainForm : Form
             {
                 // 先摘除再挂上，规避 explorer 重启后图标不刷新的问题
                 _tray.Visible = false;
-                _tray.Icon = Icon ?? SystemIcons.Application;
+                _tray.Icon = GetTrayIcon();
                 _tray.Text = "AMS · I MISS";
                 _tray.Visible = true;
                 _tray.ShowBalloonTip(3000, "AMS 还在运行",
