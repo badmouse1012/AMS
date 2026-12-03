@@ -24,5 +24,9 @@
     <None Update="app\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <!-- 托盘图标直接从文件加载，必须随程序一起发布，且每次都覆盖 -->
+    <None Update="ams.ico">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 </Project>
