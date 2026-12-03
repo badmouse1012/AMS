@@ -155,6 +155,10 @@ public sealed class MainForm : Form
             Hide();
             if (_tray != null)
             {
+                // 先摘除再挂上，规避 explorer 重启后图标不刷新的问题
+                _tray.Visible = false;
+                _tray.Icon = Icon ?? SystemIcons.Application;
+                _tray.Text = "AMS · I MISS";
                 _tray.Visible = true;
                 _tray.ShowBalloonTip(3000, "AMS 还在运行",
                     "双击托盘图标可以随时回来", ToolTipIcon.None);
@@ -367,6 +371,9 @@ public sealed class MainForm : Form
     {
         base.OnShown(e);
         ApplyZoom();
+
+        // 句柄就绪后再确保一次托盘对象
+        if (_tray == null) SetupTray();
     }
 
     /// <summary>Clip the window to a 24px rounded rectangle. Works together with the

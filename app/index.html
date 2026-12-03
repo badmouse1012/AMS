@@ -5600,12 +5600,18 @@ function closeCloseChoice() {
 
 function decideClose(kind) {
   closeCloseChoice();
+
+  if (kind === 'tray') {
+    // 先提示用户去哪找，再隐藏窗口
+    toast('已最小化到托盘 · 点任务栏右下角 ^ 找回我');
+    setTimeout(() => {
+      try { if (host) host.postMessage(JSON.stringify({ cmd: 'tray' })); } catch { }
+    }, 2000);
+    return;
+  }
+
   setTimeout(() => {
-    try {
-      if (!host) return;
-      if (kind === 'tray') host.postMessage(JSON.stringify({ cmd: 'tray' }));
-      else if (kind === 'quit') host.postMessage(JSON.stringify({ cmd: 'quit' }));
-    } catch { }
+    try { if (host) host.postMessage(JSON.stringify({ cmd: 'quit' })); } catch { }
   }, 180);
 }
 
