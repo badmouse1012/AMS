@@ -337,25 +337,39 @@ html[data-theme="dark"] .app::before{
 }
 .brand-mark{
   width:38px; height:38px;
-  border-radius:11px;
+  border-radius:12px;
   display:grid; place-items:center;
-  background:linear-gradient(155deg, color-mix(in oklab,var(--accent) 92%, #fff), var(--accent-deep));
+  /* 粉色爱心：品牌色固定，不跟随时段/主题强调色变化 */
+  background:linear-gradient(150deg, #ffc2dc 0%, #ff8fb8 45%, #ff5f96 100%);
   box-shadow:
-    0 0 0 1px rgba(255,255,255,.5) inset,
-    0 1px 1px rgba(255,255,255,.55) inset,
-    0 6px 14px -6px color-mix(in oklab, var(--accent-deep) 65%, transparent);
+    0 0 0 1px rgba(255,255,255,.55) inset,
+    0 1px 1px rgba(255,255,255,.5) inset,
+    0 8px 18px -8px rgba(255,86,146,.65),
+    0 0 22px -6px rgba(255,120,170,.45);
   color:#fff;
-  transition: background .8s var(--ease), box-shadow .8s var(--ease),
-              opacity .95s var(--ease), transform 1.1s var(--ease);
+  transition:box-shadow .5s var(--ease), transform .5s var(--ease);
   overflow:hidden;
   position:relative;
 }
 .brand-mark::after{
   content:""; position:absolute; inset:0;
-  background:linear-gradient(160deg, rgba(255,255,255,.55), transparent 46%);
-  opacity:.7;
+  background:linear-gradient(160deg, rgba(255,255,255,.6), transparent 48%);
+  opacity:.75;
 }
-.brand-mark svg{ width:19px; height:19px; margin-left:2px; position:relative; z-index:1; }
+/* 呼吸光晕 */
+.brand-mark::before{
+  content:""; position:absolute; inset:-30%;
+  background:radial-gradient(circle, rgba(255,182,213,.85), transparent 62%);
+  opacity:.55;
+  animation:brand-breath 4.2s var(--ease-in-out) infinite;
+  pointer-events:none;
+}
+@keyframes brand-breath{
+  0%,100%{ opacity:.32; transform:scale(.9); }
+  50%{ opacity:.7; transform:scale(1.08); }
+}
+.brand-mark svg{ width:20px; height:20px; position:relative; z-index:2; filter:drop-shadow(0 1px 2px rgba(180,20,70,.35)); }
+.brand:hover .brand-mark{ transform:translateY(-1px) scale(1.03); }
 
 .brand-text{ display:flex; flex-direction:column; line-height:1.12; }
 .brand-text b{ font-size:17px; font-weight:650; letter-spacing:.06em; }
@@ -2486,9 +2500,11 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
     <header class="titlebar">
       <div class="brand">
         <div class="brand-mark">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 6.4c0-.9.98-1.45 1.74-1L18.2 9.6c.77.45.77 1.55 0 2L10.74 15.8c-.76.45-1.74-.1-1.74-1V6.4Z"/></svg>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 20.5c-.3 0-.6-.1-.84-.3C8.4 18 2.2 13.2 2.2 8.7 2.2 5.6 4.6 3.4 7.4 3.4c1.7 0 3.3.8 4.6 2.2 1.3-1.4 2.9-2.2 4.6-2.2 2.8 0 5.2 2.2 5.2 5.3 0 4.5-6.2 9.3-8.96 11.5-.24.2-.54.3-.84.3Z"/>
+          </svg>
         </div>
-        <div class="brand-text"><b>AMS</b><span>AMBIENT MUSIC</span></div>
+        <div class="brand-text"><b>AMS</b><span>I MISS · 爱弥斯</span></div>
       </div>
 
       <label class="search">
