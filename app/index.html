@@ -3272,6 +3272,7 @@ const state = {
   query: '',
   view: 'all',
   mode: 'sim',   // sim = 内置合成音, net = 在线音频
+  mix: [42, 20, 15],   // 环境混音：雨 / 风 / 火
   audioReady: false,
   hoverP: -1
 };
@@ -4291,31 +4292,54 @@ function paintFocus() {
 paintFocus();
 
 /* ---- mix sliders ---- */
-$$('[data-mix]', el.mixList).forEach((row) => {
+/* 恢复上次的环境混音音量 */
+try {
+  const rawMix = localStorage.getItem('ams.mix');
+  if (rawMix) {
+    const arr = JSON.parse(rawMix);
+    if (Array.isArray(arr) && arr.length === 3) state.mix = arr.map((x) => clamp(Number(x) || 0, 0, 100));
+  }
+} catch { }
+
+$$('[data-mix]', el.mixList).forEach((row, mixIndex) => {
   const track = row.querySelector('.track');
   const fill = row.querySelector('.fill');
   const knob = row.querySelector('.knob');
   const val = row.querySelector('.val');
-  let val0 = parseFloat(val.textContent) / 100;
+  let val0 = clamp((state.mix[mixIndex] ?? parseFloat(val.textContent)) / 100, 0, 1);
+
   const paint = (p) => {
     val0 = p;
     fill.style.width = (p * 100) + '%';
     knob.style.left = (p * 100) + '%';
     val.textContent = Math.round(p * 100) + '%';
+    // 真正驱动环境音
+    try { Ambience.set(mixIndex, p); } catch { }
+    try {
+      state.mix[mixIndex] = Math.round(p * 100);
+      localStorage.setItem('ams.mix', JSON.stringify(state.mix));
+    } catch { }
   };
+
   paint(val0);
+
   let drag = false;
   const set = (e) => {
     const r = track.getBoundingClientRect();
-    paint(clamp((e.clientX - r.left) / r.width, 0.01, 1));
+    paint(clamp((e.clientX - r.left) / r.width, 0, 1));
   };
   track.addEventListener('pointerdown', (e) => {
     drag = true;
     track.setPointerCapture(e.pointerId);
+    unlockAudio();
+    try { Ambience.init(); } catch { }
     set(e);
   });
   track.addEventListener('pointermove', (e) => { if (drag) set(e); });
-  ['pointerup', 'pointercancel'].forEach((ev) => track.addEventListener(ev, () => { drag = false; }));
+  ['pointerup', 'pointercancel'].forEach((ev) => track.addEventListener(ev, () => {
+    drag = false;
+    if (val0 <= 0.005) paint(0);
+  }));
 });
 
 /* ---- one-shot audio unlock on first gesture ---- */
@@ -4324,10 +4348,129 @@ function unlockAudio() {
   if (!Pad.init()) return;
   state.audioReady = true;
   Pad.setLevel(state.vol);
+
+  // 首次交互后，把滑杆上已有的环境音量一次性应用上去
+  try {
+    if (state.mix && state.mix.some((v) => v > 0)) {
+      state.mix.forEach((v, i) => Ambience.set(i, clamp(v, 0, 100) / 100));
+    }
+  } catch { }
   if (state.playing) Pad.play(curSong().root, state.vol);
 }
 document.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
 document.addEventListener('keydown', unlockAudio, { once: true });
+
+/* ==================================================================
+   12b. 环境混音：三段程序化噪声（雨 / 风 / 火）
+   复用 Pad 的 AudioContext，独立于主音乐音量
+   ================================================================== */
+const Ambience = {
+  inited: false,
+  ctx: null,
+  master: null,
+  layers: [],          // [rain, wind, fire]
+  levels: [0, 0, 0],   // 当前目标音量（0~1）
+
+  init() {
+    if (this.inited) return true;
+    if (!Pad.init()) return false;
+
+    const ctx = Pad.ctx;
+    this.ctx = ctx;
+
+    const master = ctx.createGain();
+    master.gain.value = 0.9;
+    master.connect(ctx.destination);
+    this.master = master;
+
+    // 雨：白噪声 + 高通，沙沙的颗粒感
+    this.layers.push(this._noise(ctx, {
+      color: 'white', filter: 'highpass', freq: 2400, q: 0.6,
+      gain: 0.16, lfo: null
+    }));
+
+    // 焚风：棕噪声 + 带通 + 慢速 LFO 起伏
+    this.layers.push(this._noise(ctx, {
+      color: 'brown', filter: 'bandpass', freq: 520, q: 0.7,
+      gain: 0.30, lfo: { rate: 0.07, depth: 0.45 }
+    }));
+
+    // 炉火：棕噪声 + 低通，接近噼啪的闷响
+    this.layers.push(this._noise(ctx, {
+      color: 'brown', filter: 'lowpass', freq: 260, q: 0.9,
+      gain: 0.42, lfo: { rate: 0.13, depth: 0.25 }
+    }));
+
+    this.inited = true;
+    try { window.__ams = { Pad, Ambience: this, state }; } catch { }
+    return true;
+  },
+
+  _noise(ctx, opt) {
+    const len = Math.floor(ctx.sampleRate * 3);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      if (opt.color === 'brown') {
+        last = (last + 0.02 * white) / 1.02;
+        d[i] = last * 3.2;
+      } else {
+        d[i] = white * 0.55;
+      }
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const f = ctx.createBiquadFilter();
+    f.type = opt.filter;
+    f.frequency.value = opt.freq;
+    f.Q.value = opt.q;
+
+    const g = ctx.createGain();
+    g.gain.value = 0;
+
+    src.connect(f).connect(g).connect(this.master);
+    src.start();
+
+    let lfoGain = null;
+    if (opt.lfo) {
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = opt.lfo.rate;
+      lfoGain = ctx.createGain();
+      lfoGain.gain.value = opt.gain * opt.lfo.depth * 0.5;
+      lfo.connect(lfoGain).connect(g.gain);
+      lfo.start();
+    }
+
+    return { src, filter: f, gain: g, base: opt.gain };
+  },
+
+  set(index, value) {
+    if (!this.init()) return;
+    const layer = this.layers[index];
+    if (!layer) return;
+
+    this.levels[index] = value;
+    const target = value * layer.base;
+    const now = this.ctx.currentTime;
+    // 平滑过渡，避免爆音
+    layer.gain.gain.setTargetAtTime(target, now, 0.18);
+  },
+
+  // 调试出口
+  _export() { try { window.__ams = { Pad, Ambience: this, state }; } catch { } },
+
+  silence() {
+    if (!this.inited) return;
+    const now = this.ctx.currentTime;
+    this.layers.forEach((l) => l.gain.gain.setTargetAtTime(0, now, 0.2));
+  }
+};
 
 /* ==================================================================
    13. animation loop
