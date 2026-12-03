@@ -140,8 +140,12 @@ public sealed class MainForm : Form
                 ContextMenuStrip = menu
             };
             _tray.DoubleClick += (_, _) => RestoreFromTray();
+            Note("tray created, hasIcon=" + (Icon != null));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Note("tray setup FAILED: " + ex.Message);
+        }
     }
 
     private void HideToTray()
@@ -152,10 +156,14 @@ public sealed class MainForm : Form
             if (_tray != null)
             {
                 _tray.Visible = true;
-                _tray.ShowBalloonTip(2200, "AMS 还在运行",
+                _tray.ShowBalloonTip(3000, "AMS 还在运行",
                     "双击托盘图标可以随时回来", ToolTipIcon.None);
+                Note("hidden to tray, trayVisible=" + _tray.Visible);
             }
-            Note("hidden to tray");
+            else
+            {
+                Note("hidden to tray, BUT _tray is null");
+            }
         }
         catch { }
     }
