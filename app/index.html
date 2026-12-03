@@ -4395,15 +4395,81 @@ const Ambience = {
       gain: 0.30, lfo: { rate: 0.07, depth: 0.45 }
     }));
 
-    // 炉火：棕噪声 + 低通，接近噼啪的闷响
+    // 炉火：棕噪声 + 带通，火焰的呼呼底色（噼啪声另起一层）
     this.layers.push(this._noise(ctx, {
-      color: 'brown', filter: 'lowpass', freq: 260, q: 0.9,
-      gain: 0.42, lfo: { rate: 0.13, depth: 0.25 }
+      color: 'brown', filter: 'bandpass', freq: 420, q: 0.8,
+      gain: 0.20, lfo: { rate: 0.11, depth: 0.55 }
     }));
 
     this.inited = true;
     try { window.__ams = { Pad, Ambience: this, state }; } catch { }
     return true;
+  },
+
+  /* ---- 火焰噼啪：随机间隔的短促爆裂 ---- */
+  crackle: { running: false, timer: null },
+
+  _startCrackle() {
+    if (this.crackle.running) return;
+    this.crackle.running = true;
+
+    const ctx = this.ctx;
+    const fireGain = this.layers[2].gain;
+
+    const spawn = () => {
+      if (!this.crackle.running) return;
+
+      // 一个爆裂点：3~10ms 的噪声，指数衰减，随机频段
+      const dur = 0.003 + Math.random() * 0.008;
+      const len = Math.max(32, Math.floor(ctx.sampleRate * dur));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      const decay = len * (0.18 + Math.random() * 0.2);
+      for (let i = 0; i < len; i++) {
+        d[i] = (Math.random() * 2 - 1) * Math.exp(-i / decay);
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 900 + Math.random() * 2600;
+      bp.Q.value = 1.1 + Math.random() * 1.4;
+
+      const g = ctx.createGain();
+      g.gain.value = 0.35 + Math.random() * 0.65;
+
+      src.connect(bp).connect(g).connect(fireGain);
+      src.start();
+
+      // 偶尔来一串连响（像木头塌下去）
+      const burst = Math.random() < 0.14 ? 3 : 1;
+      if (burst > 1) {
+        for (let k = 1; k < burst; k++) {
+          setTimeout(() => {
+            if (!this.crackle.running) return;
+            const s2 = ctx.createBufferSource();
+            s2.buffer = buf;
+            s2.connect(bp);
+            s2.start();
+          }, k * (18 + Math.random() * 40));
+        }
+      }
+
+      // 间隔随机：密的时候 25ms，稀的时候 260ms
+      this.crackle.timer = setTimeout(spawn, 25 + Math.random() * 235);
+    };
+
+    spawn();
+  },
+
+  _stopCrackle() {
+    this.crackle.running = false;
+    if (this.crackle.timer) {
+      clearTimeout(this.crackle.timer);
+      this.crackle.timer = null;
+    }
   },
 
   _noise(ctx, opt) {
@@ -4460,6 +4526,12 @@ const Ambience = {
     const now = this.ctx.currentTime;
     // 平滑过渡，避免爆音
     layer.gain.gain.setTargetAtTime(target, now, 0.18);
+
+    // 火焰：音量起来就启动噼啪，归零就停
+    if (index === 2) {
+      if (value > 0.01) this._startCrackle();
+      else this._stopCrackle();
+    }
   },
 
   // 调试出口
