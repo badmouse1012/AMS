@@ -18,6 +18,7 @@ public sealed class MainForm : Form
 
     // 托盘 + 关闭行为
     private NotifyIcon? _tray;
+    private Icon? _trayIcon;   // 持有引用，防止 GC 回收图标句柄
     private bool _forceExit;
     private readonly StringBuilder _log = new();
 
@@ -121,10 +122,15 @@ public sealed class MainForm : Form
     /// <summary>托盘专用图标：优先读 ams.ico 文件，退回 exe 内嵌。</summary>
     private Icon GetTrayIcon()
     {
+        if (_trayIcon != null) return _trayIcon;
         try
         {
             var p = Path.Combine(AppContext.BaseDirectory, "ams.ico");
-            if (File.Exists(p)) return new Icon(p, 32, 32);
+            if (File.Exists(p))
+            {
+                _trayIcon = new Icon(p, 32, 32);
+                return _trayIcon;
+            }
         }
         catch { }
         try
@@ -173,14 +179,17 @@ public sealed class MainForm : Form
             Hide();
             if (_tray != null)
             {
-                // 先摘除再挂上，规避 explorer 重启后图标不刷新的问题
-                _tray.Visible = false;
                 _tray.Icon = GetTrayIcon();
-                _tray.Text = "AMS · I MISS";
+                _tray.Text = "AMS";
                 _tray.Visible = true;
-                _tray.ShowBalloonTip(3000, "AMS 还在运行",
-                    "双击托盘图标可以随时回来", ToolTipIcon.None);
-                Note("hidden to tray, trayVisible=" + _tray.Visible);
+                Note("hidden to tray, visible=" + _tray.Visible +
+                     " iconSize=" + (_tray.Icon != null ? _tray.Icon.Width + "x" + _tray.Icon.Height : "null"));
+                try
+                {
+                    _tray.ShowBalloonTip(3000, "AMS 还在运行",
+                        "双击托盘图标可以随时回来", ToolTipIcon.None);
+                }
+                catch (Exception bex) { Note("balloon failed: " + bex.Message); }
             }
             else
             {
