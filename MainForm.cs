@@ -182,53 +182,54 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // 只拦截「用户点关闭」，程序自己退出（ExitApp/Application.Exit）不拦
         Note($"form-closing reason={e.CloseReason} force={_forceExit}");
 
-        // 页面里的关闭按钮走的是 Close()，CloseReason 是 None，
-        // 所以除了「关机/任务管理器强杀」，其余都要问一下
+        // 关机 / 任务管理器强杀 直接放行
         var skipAsk = e.CloseReason == CloseReason.WindowsShutDown
                    || e.CloseReason == CloseReason.TaskManagerClosing;
 
-        if (!_forceExit && !skipAsk)
+        if (_forceExit || skipAsk) return;
+
+        // 其余情况先取消关闭，交给页面里的自定义弹窗决定
+        e.Cancel = true;
+
+        try
         {
-            e.Cancel = true;
-
-            var trayBtn = new TaskDialogButton("最小化到托盘");
-            var exitBtn = new TaskDialogButton("完全退出");
-
-            var page = new TaskDialogPage
+            if (_web.CoreWebView2 != null)
             {
-                Caption = "AMS",
-                Heading = "要退到哪里？",
-                Text = "AMS 可以留在托盘继续运行，也可以完全退出。",
-                Icon = TaskDialogIcon.Information,
-                Buttons = { trayBtn, exitBtn },
-                DefaultButton = trayBtn
-            };
-
-            TaskDialogButton result;
-            try
-            {
-                result = TaskDialog.ShowDialog(this, page);
-            }
-            catch
-            {
-                // TaskDialog 不可用时退化为普通询问框
-                var r = MessageBox.Show(this, "要最小化到托盘吗？\n\n是：留在托盘\n否：完全退出",
-                    "AMS", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (r == DialogResult.Yes) HideToTray();
-                else ExitApp();
+                // 让窗口回到前台，保证用户能看到弹窗
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+                Post(new { cmd = "ask-close" });
                 return;
             }
+        }
+        catch { }
 
-            Note("close dialog -> " + (result == trayBtn ? "tray" : result == exitBtn ? "exit" : "cancel"));
+        AskCloseFallback();
+    }
+
+    /// <summary>页面不可用时的兜底：系统对话框。</summary>
+    private void AskCloseFallback()
+    {
+        var trayBtn = new TaskDialogButton("最小化到托盘");
+        var exitBtn = new TaskDialogButton("完全退出");
+        var page = new TaskDialogPage
+        {
+            Caption = "AMS",
+            Heading = "要退到哪里？",
+            Text = "AMS 可以留在托盘继续运行，也可以完全退出。",
+            Icon = TaskDialogIcon.Information,
+            Buttons = { trayBtn, exitBtn },
+            DefaultButton = trayBtn
+        };
+        try
+        {
+            var result = TaskDialog.ShowDialog(this, page);
             if (result == trayBtn) HideToTray();
             else if (result == exitBtn) ExitApp();
-            return;
         }
-
-        base.OnFormClosing(e);
+        catch { ExitApp(); }
     }
 
     private void Note(string s)
@@ -644,6 +645,14 @@ public sealed class MainForm : Form
                         };
                         lw.Show(this);   // 非模态：ShowDialog 会阻塞 WebView2 的初始化
                     }
+                    break;
+
+                case "tray":
+                    HideToTray();
+                    break;
+
+                case "quit":
+                    ExitApp();
                     break;
 
                 case "get-notice":
