@@ -6205,7 +6205,8 @@ if (bridge) {
   });
 
   const bar = $('.titlebar');
-  const isControl = (t) => t.closest('button, input, .traffic, .search');
+  // .brand 也要排除，否则点 LOGO 会变成拖动窗口，click 永远不触发
+  const isControl = (t) => t.closest('button, input, .traffic, .search, .brand');
 
   bar.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || isControl(e.target)) return;
