@@ -333,7 +333,9 @@ html[data-theme="dark"] .app::before{
 
 .brand{
   display:flex; align-items:center; gap:11px;
-  flex:none;
+  flex:0 0 auto;
+  width:188px;              /* 固定，副标题换文案时不会推动搜索栏 */
+  min-width:188px;
 }
 .brand-mark{
   width:38px; height:38px;
@@ -431,9 +433,21 @@ html[data-theme="dark"] .app::before{
   letter-spacing:.06em;
 }
 
-.brand-text{ display:flex; flex-direction:column; line-height:1.12; }
+.brand-text{
+  display:flex; flex-direction:column; line-height:1.12;
+  width:139px; min-width:0; overflow:hidden;
+}
 .brand-text b{ font-size:17px; font-weight:650; letter-spacing:.06em; }
-.brand-text span{ font-size:8.5px; letter-spacing:.17em; color:var(--ink-3); font-weight:600; margin-top:3px; white-space:nowrap; }
+.brand-text span{
+  font-size:8.5px; letter-spacing:.17em;
+  color:var(--ink-3); font-weight:600;
+  margin-top:3px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  display:block;
+  max-width:100%;
+}
 
 .search{
   flex:1 1 auto;
