@@ -15,6 +15,10 @@ public sealed class MainForm : Form
     private readonly WebView2 _web = new();
     private readonly NeteaseAuth _netease = new();
     private CoreWebView2Environment? _env;
+
+    // 托盘 + 关闭行为
+    private NotifyIcon? _tray;
+    private bool _forceExit;
     private readonly StringBuilder _log = new();
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
@@ -105,8 +109,126 @@ public sealed class MainForm : Form
         }
         catch { }
 
+        // 窗口/任务栏图标用 exe 里嵌入的那张（粉色爱心）
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+        SetupTray();
+
         // initialization is driven from Program.Main so the splash window can
         // own the screen while WebView2 boots in the background
+    }
+
+    /// <summary>托盘图标：双击恢复窗口，右键菜单可显示/彻底退出。</summary>
+    private void SetupTray()
+    {
+        try
+        {
+            var menu = new ContextMenuStrip();
+            var showItem = new ToolStripMenuItem("显示 AMS");
+            showItem.Click += (_, _) => RestoreFromTray();
+            var quitItem = new ToolStripMenuItem("完全退出");
+            quitItem.Click += (_, _) => ExitApp();
+            menu.Items.Add(showItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(quitItem);
+
+            _tray = new NotifyIcon
+            {
+                Icon = Icon ?? SystemIcons.Application,
+                Text = "AMS · I MISS",
+                Visible = false,
+                ContextMenuStrip = menu
+            };
+            _tray.DoubleClick += (_, _) => RestoreFromTray();
+        }
+        catch { }
+    }
+
+    private void HideToTray()
+    {
+        try
+        {
+            Hide();
+            if (_tray != null)
+            {
+                _tray.Visible = true;
+                _tray.ShowBalloonTip(2200, "AMS 还在运行",
+                    "双击托盘图标可以随时回来", ToolTipIcon.None);
+            }
+            Note("hidden to tray");
+        }
+        catch { }
+    }
+
+    private void RestoreFromTray()
+    {
+        try
+        {
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
+            if (_tray != null) _tray.Visible = false;
+            Note("restored from tray");
+        }
+        catch { }
+    }
+
+    private void ExitApp()
+    {
+        _forceExit = true;
+        try { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch { }
+        Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // 只拦截「用户点关闭」，程序自己退出（ExitApp/Application.Exit）不拦
+        Note($"form-closing reason={e.CloseReason} force={_forceExit}");
+
+        // 页面里的关闭按钮走的是 Close()，CloseReason 是 None，
+        // 所以除了「关机/任务管理器强杀」，其余都要问一下
+        var skipAsk = e.CloseReason == CloseReason.WindowsShutDown
+                   || e.CloseReason == CloseReason.TaskManagerClosing;
+
+        if (!_forceExit && !skipAsk)
+        {
+            e.Cancel = true;
+
+            var trayBtn = new TaskDialogButton("最小化到托盘");
+            var exitBtn = new TaskDialogButton("完全退出");
+
+            var page = new TaskDialogPage
+            {
+                Caption = "AMS",
+                Heading = "要退到哪里？",
+                Text = "AMS 可以留在托盘继续运行，也可以完全退出。",
+                Icon = TaskDialogIcon.Information,
+                Buttons = { trayBtn, exitBtn },
+                DefaultButton = trayBtn
+            };
+
+            TaskDialogButton result;
+            try
+            {
+                result = TaskDialog.ShowDialog(this, page);
+            }
+            catch
+            {
+                // TaskDialog 不可用时退化为普通询问框
+                var r = MessageBox.Show(this, "要最小化到托盘吗？\n\n是：留在托盘\n否：完全退出",
+                    "AMS", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r == DialogResult.Yes) HideToTray();
+                else ExitApp();
+                return;
+            }
+
+            Note("close dialog -> " + (result == trayBtn ? "tray" : result == exitBtn ? "exit" : "cancel"));
+            if (result == trayBtn) HideToTray();
+            else if (result == exitBtn) ExitApp();
+            return;
+        }
+
+        base.OnFormClosing(e);
     }
 
     private void Note(string s)
