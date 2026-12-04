@@ -46,9 +46,11 @@ Push-Location $root
 try {
     dotnet publish -c Release -r win-x64 --self-contained false -o $dist |
         Select-String "error|错误|->" | ForEach-Object { "      $_" }
+    $publishExit = $LASTEXITCODE
 } finally {
     Pop-Location
 }
+if ($publishExit -ne 0) { throw "发布失败：dotnet publish 退出码 $publishExit" }
 if (-not (Test-Path $exe)) { throw "发布失败：找不到 $exe" }
 $size = [math]::Round((Get-Item $exe).Length / 1KB)
 Write-Host "      AMS.exe  $size KB" -ForegroundColor Green

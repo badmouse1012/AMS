@@ -17,14 +17,28 @@ public sealed class MainForm : Form
     private CoreWebView2Environment? _env;
 
     // 托盘 + 关闭行为
-    private NotifyIcon? _tray;
+    private ContextMenuStrip? _trayMenu;
     private Icon? _trayIcon;   // 持有引用，防止 GC 回收图标句柄
+    private bool _trayAdded;
+    private bool _trayUsesGuid;
+    private bool _trayRequested;
+    private static readonly Guid TrayIconId = new("8F77F923-6D7D-4FB7-9F0C-6A8B2A6D9E31");
     private bool _forceExit;
     private readonly StringBuilder _log = new();
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
     private const int HTCAPTION = 0x2;
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_TRAYICON = 0x8001;
+    private const int WM_LBUTTONDBLCLK = 0x0203;
+    private const int WM_RBUTTONUP = 0x0205;
+    private const uint NIM_ADD = 0x00000000;
+    private const uint NIM_DELETE = 0x00000002;
+    private const uint NIF_MESSAGE = 0x00000001;
+    private const uint NIF_ICON = 0x00000002;
+    private const uint NIF_TIP = 0x00000004;
+    private const uint NIF_GUID = 0x00000020;
+    private static readonly uint WM_TASKBARCREATED = RegisterWindowMessage("TaskbarCreated");
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWCP_ROUND = 2;
     private const int DWMWA_BORDER_COLOR = 34;
@@ -42,10 +56,36 @@ public sealed class MainForm : Form
         public POINT ptMaxTrackSize;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NOTIFYICONDATA
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+        public uint dwState;
+        public uint dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo;
+        public uint uTimeoutOrVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle;
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public IntPtr hBalloonIcon;
+    }
+
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string lpString);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Shell_NotifyIcon(uint dwMessage, ref NOTIFYICONDATA lpData);
 
     private static string? _dataDir;
 
@@ -155,16 +195,9 @@ public sealed class MainForm : Form
             menu.Items.Add(showItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(quitItem);
-
-            _tray = new NotifyIcon
-            {
-                Icon = GetTrayIcon(),
-                Text = "AMS · I MISS",
-                Visible = false,
-                ContextMenuStrip = menu
-            };
-            _tray.DoubleClick += (_, _) => RestoreFromTray();
-            Note("tray created, hasIcon=" + (Icon != null));
+            _trayMenu?.Dispose();
+            _trayMenu = menu;
+            Note("tray menu created, hasIcon=" + (GetTrayIcon() != null) + " guid=" + TrayIconId);
         }
         catch (Exception ex)
         {
@@ -176,37 +209,47 @@ public sealed class MainForm : Form
     {
         try
         {
+            if (_trayMenu == null) SetupTray();
+            if (_trayMenu == null)
+            {
+                Note("hide to tray aborted: context menu unavailable");
+                MessageBox.Show(this, "托盘图标初始化失败，AMS 仍保持打开。", "AMS",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // Use Shell_NotifyIcon directly so Windows gets a stable GUID and
+            // the real NIM_ADD result, rather than trusting NotifyIcon.Visible.
+            _trayRequested = true;
+            if (!AddTrayIcon())
+            {
+                _trayRequested = false;
+                MessageBox.Show(this, "Windows 没有接受 AMS 的托盘图标，窗口仍保持打开。", "AMS",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             Hide();
-            if (_tray != null)
-            {
-                _tray.Icon = GetTrayIcon();
-                _tray.Text = "AMS";
-                _tray.Visible = true;
-                Note("hidden to tray, visible=" + _tray.Visible +
-                     " iconSize=" + (_tray.Icon != null ? _tray.Icon.Width + "x" + _tray.Icon.Height : "null"));
-                try
-                {
-                    _tray.ShowBalloonTip(3000, "AMS 还在运行",
-                        "双击托盘图标可以随时回来", ToolTipIcon.None);
-                }
-                catch (Exception bex) { Note("balloon failed: " + bex.Message); }
-            }
-            else
-            {
-                Note("hidden to tray, BUT _tray is null");
-            }
+            Note("hidden to tray, Shell_NotifyIcon NIM_ADD succeeded");
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Note("hide to tray failed: " + ex);
+            if (!Visible) Show();
+            WindowState = FormWindowState.Normal;
+            MessageBox.Show(this, "AMS 无法进入系统托盘，窗口已恢复。\r\n" + ex.Message,
+                "AMS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void RestoreFromTray()
     {
         try
         {
+            _trayRequested = false;
+            DeleteTrayIcon();
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
-            if (_tray != null) _tray.Visible = false;
             Note("restored from tray");
         }
         catch { }
@@ -215,8 +258,58 @@ public sealed class MainForm : Form
     private void ExitApp()
     {
         _forceExit = true;
-        try { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch { }
+        _trayRequested = false;
+        DeleteTrayIcon();
         Close();
+    }
+
+    private NOTIFYICONDATA CreateTrayData(bool useGuid)
+    {
+        var icon = GetTrayIcon();
+        return new NOTIFYICONDATA
+        {
+            cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
+            hWnd = Handle,
+            uID = 1,
+            uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | (useGuid ? NIF_GUID : 0),
+            uCallbackMessage = WM_TRAYICON,
+            hIcon = icon.Handle,
+            szTip = "AMS · 双击显示窗口",
+            szInfo = string.Empty,
+            szInfoTitle = string.Empty,
+            guidItem = useGuid ? TrayIconId : Guid.Empty
+        };
+    }
+
+    private bool AddTrayIcon()
+    {
+        if (_trayAdded) return true;
+        var data = CreateTrayData(useGuid: true);
+        var added = Shell_NotifyIcon(NIM_ADD, ref data);
+        var error = Marshal.GetLastWin32Error();
+        Note($"Shell_NotifyIcon NIM_ADD result={added} error={error} cbSize={data.cbSize} hwnd={data.hWnd}");
+        _trayUsesGuid = added;
+        if (!added)
+        {
+            // Compatibility fallback for shells that reject GUID-based icons.
+            data = CreateTrayData(useGuid: false);
+            added = Shell_NotifyIcon(NIM_ADD, ref data);
+            error = Marshal.GetLastWin32Error();
+            Note($"Shell_NotifyIcon legacy NIM_ADD result={added} error={error} cbSize={data.cbSize} hwnd={data.hWnd}");
+            if (!added) return false;
+        }
+
+        _trayAdded = true;
+        return true;
+    }
+
+    private void DeleteTrayIcon()
+    {
+        if (!_trayAdded || !IsHandleCreated) return;
+        var data = CreateTrayData(_trayUsesGuid);
+        var deleted = Shell_NotifyIcon(NIM_DELETE, ref data);
+        Note("Shell_NotifyIcon NIM_DELETE result=" + deleted + " error=" + Marshal.GetLastWin32Error());
+        _trayAdded = false;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -400,7 +493,7 @@ public sealed class MainForm : Form
         ApplyZoom();
 
         // 句柄就绪后再确保一次托盘对象
-        if (_tray == null) SetupTray();
+        if (_trayMenu == null) SetupTray();
     }
 
     /// <summary>Clip the window to a 24px rounded rectangle. Works together with the
@@ -1011,6 +1104,29 @@ public sealed class MainForm : Form
     protected override void WndProc(ref Message m)
     {
         const int WM_NCCALCSIZE = 0x0083;
+        const int WM_NULL = 0x0000;
+
+        if (m.Msg == WM_TASKBARCREATED)
+        {
+            Note("Explorer taskbar recreated");
+            _trayAdded = false;
+            if (_trayRequested) AddTrayIcon();
+            return;
+        }
+
+        if (m.Msg == WM_TRAYICON)
+        {
+            var trayEvent = unchecked((int)m.LParam.ToInt64());
+            if (trayEvent == WM_LBUTTONDBLCLK)
+                RestoreFromTray();
+            else if (trayEvent == WM_RBUTTONUP && _trayMenu != null)
+            {
+                SetForegroundWindow(Handle);
+                _trayMenu.Show(Cursor.Position);
+                PostMessage(Handle, WM_NULL, IntPtr.Zero, IntPtr.Zero);
+            }
+            return;
+        }
 
         // expand the client area over the whole window so the system title bar
         // disappears, while the WS_CAPTION style still gives us rounded corners
