@@ -1547,28 +1547,74 @@ body.island-mode .stage > #pillPlayer{
 
 body.island-mode .pill-player{
   position:fixed !important;
-  left:10px !important;
-  right:10px !important;
-  top:10px !important;
-  bottom:10px !important;
+  /* 铺满整个窗口，避免岛外面露出一圈底色（黑框） */
+  inset:0 !important;
+  left:0 !important; right:0 !important; top:0 !important; bottom:0 !important;
   width:auto !important;
+  height:auto !important;
   margin:0 !important;
   transform:none !important;
-  border-radius:30px;
-  /* 不透明深色：省掉 backdrop-filter 的大开销（帧率关键） */
-  background:linear-gradient(168deg, #16161d, #0a0a0f) !important;
+  border-radius:0;
+  /* 灰白简约：不透明，省掉 backdrop-filter 的大开销 */
+  background:linear-gradient(168deg, #f4f6f9, #e6e9ef) !important;
   backdrop-filter:none !important;
   -webkit-backdrop-filter:none !important;
-  border:1px solid rgba(255,255,255,.10) !important;
-  box-shadow:0 18px 40px -22px rgba(0,0,0,.9) !important;
+  border:0 !important;
+  box-shadow:none !important;
   opacity:1;
   pointer-events:auto;
   will-change:transform, opacity;
   display:flex;
   flex-direction:column;
   justify-content:center;
-  padding:14px 20px !important;
+  padding:12px 18px !important;
+  overflow:hidden;
+  -webkit-app-region:no-drag;
 }
+
+/* 灰白底上的文字改成深色 */
+body.island-mode .pill-title{ color:#1b2330 !important; }
+body.island-mode .pill-sub{ color:rgba(24,36,54,.52) !important; }
+body.island-mode .pill-badge{
+  color:rgba(24,36,54,.5) !important;
+  background:rgba(24,36,54,.055) !important;
+}
+body.island-mode .pill-btn{ color:rgba(24,36,54,.45) !important; }
+body.island-mode .pill-btn:hover{ background:rgba(24,36,54,.08) !important; color:#1b2330 !important; }
+body.island-mode .pill-play{
+  background:#1b2330 !important;
+  color:#fff !important;
+  box-shadow:0 6px 14px -6px rgba(20,30,48,.55) !important;
+}
+body.island-mode .pill-play:hover{ background:#2a3547 !important; }
+body.island-mode .pill-now,
+body.island-mode .pill-total{ color:rgba(24,36,54,.45) !important; }
+body.island-mode .pill-bar{ background:rgba(24,36,54,.1) !important; }
+body.island-mode .pill-wave{ opacity:.22 !important; filter:invert(1) hue-rotate(180deg); }
+body.island-mode .pill-cover{ box-shadow:0 4px 12px -4px rgba(20,30,48,.35); }
+
+/* 右下角「展开」按钮 */
+.island-expand{
+  position:absolute;
+  right:10px; top:10px;
+  width:26px; height:26px;
+  display:none;
+  place-items:center;
+  border:0; border-radius:9px;
+  background:rgba(24,36,54,.06);
+  color:rgba(24,36,54,.55);
+  cursor:pointer;
+  transition:background .2s var(--ease), transform .18s var(--spring);
+  z-index:5;
+}
+.island-expand:hover{ background:rgba(24,36,54,.12); transform:scale(1.06); }
+.island-expand:active{ transform:scale(.92); }
+.island-expand svg{ width:13px; height:13px; }
+body.island-mode .island-expand{ display:grid; }
+
+/* 拖动区提示 */
+body.island-mode .pill-row{ cursor:grab; }
+body.island-mode .pill-row:active{ cursor:grabbing; }
 
 body.island-mode .pill-wave{ opacity:.5; }
 body.island-mode .pill-progress{ margin-top:10px; }
@@ -3092,6 +3138,10 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
     <div class="pill-wave" id="pillWaveWrap">
       <canvas id="pillWave"></canvas>
     </div>
+    <button class="island-expand" id="islandExpand" aria-label="回到主界面" title="回到主界面">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H4.5A1.5 1.5 0 0 0 3 4.5V9"/><path d="M15 3h4.5A1.5 1.5 0 0 1 21 4.5V9"/><path d="M21 15v4.5a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M3 15v4.5A1.5 1.5 0 0 0 4.5 21H9"/></svg>
+    </button>
+
     <div class="pill-row">
       <div class="pill-cover" id="pillCover"></div>
       <div class="pill-text">
@@ -4650,6 +4700,32 @@ function animateIslandIn() {
   ).onfinish = (ev) => { if (ev.target) ev.target.cancel(); };
 }
 el.widgetToggle.addEventListener('click', () => setPill(!state.pill));
+
+// 灵动岛拖动：按住岛（非按钮区域）拖窗口
+(() => {
+  const pill = el.pillPlayer;
+  if (!pill) return;
+  let dragging = false;
+  pill.addEventListener('pointerdown', (e) => {
+    if (!document.body.classList.contains('island-mode')) return;
+    if (e.button !== 0) return;
+    // 按钮/封面/进度条不拖
+    if (e.target.closest('button, a, input')) return;
+    dragging = true;
+    try { host && host.postMessage('drag'); } catch { }
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) =>
+    pill.addEventListener(ev, () => { dragging = false; }));
+})();
+
+// 灵动岛：右下角展开按钮
+const islandExpand = $('#islandExpand');
+if (islandExpand) {
+  islandExpand.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setPill(false);
+  });
+}
 
 // 灵动岛：点封面恢复主窗口
 const pillCoverEl = $('#pillCover');

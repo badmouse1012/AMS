@@ -26,6 +26,7 @@ public sealed class MainForm : Form
     private bool _forceExit;
     private Rectangle _normalBounds;
     private bool _islandMode;
+    private System.Windows.Forms.Timer? _morphTimer;
     private readonly StringBuilder _log = new();
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
@@ -392,6 +393,42 @@ public sealed class MainForm : Form
         catch { }
     }
 
+    /// <summary>窗口 bounds 的平滑过渡（带回弹）。</summary>
+    private void AnimateBounds(Rectangle to, int durationMs)
+    {
+        try
+        {
+            _morphTimer?.Stop();
+            _morphTimer?.Dispose();
+            _morphTimer = null;
+
+            var from = Bounds;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var timer = new System.Windows.Forms.Timer { Interval = 15 };
+            _morphTimer = timer;
+
+            timer.Tick += (_, _) =>
+            {
+                if (!IsHandleCreated) { timer.Stop(); return; }
+                var t = Math.Min(1.0, sw.Elapsed.TotalMilliseconds / durationMs);
+                // easeOutBack：末尾轻微过冲，进去时更"弹"
+                var e = 1.0 + 2.4 * Math.Pow(t - 1, 3) + 1.4 * Math.Pow(t - 1, 2);
+                var x = (int)Math.Round(from.X + (to.X - from.X) * e);
+                var y = (int)Math.Round(from.Y + (to.Y - from.Y) * e);
+                var w = Math.Max(80, (int)Math.Round(from.Width + (to.Width - from.Width) * e));
+                var h = Math.Max(50, (int)Math.Round(from.Height + (to.Height - from.Height) * e));
+                try { Bounds = new Rectangle(x, y, w, h); } catch { }
+                if (t >= 1.0)
+                {
+                    timer.Stop();
+                    try { Bounds = to; } catch { }
+                }
+            };
+            timer.Start();
+        }
+        catch (Exception ex) { Note("animate bounds failed: " + ex.Message); }
+    }
+
     /// <summary>把主窗口变形为灵动岛：窄条、底部居中、置顶。</summary>
     public void EnterIslandMode()
     {
@@ -407,17 +444,18 @@ public sealed class MainForm : Form
 
             var wa = Screen.FromHandle(Handle).WorkingArea;
             var w = (int)Math.Round(680 * scale);
-            var h = (int)Math.Round(118 * scale);
+            var h = (int)Math.Round(132 * scale);
             w = Math.Min(w, wa.Width - 40);
             var x = wa.X + (wa.Width - w) / 2;
             var y = wa.Y + wa.Height - h - (int)Math.Round(14 * scale);
 
-            BackColor = Color.FromArgb(10, 10, 14);
-            _web.DefaultBackgroundColor = Color.FromArgb(10, 10, 14);
+            BackColor = Color.FromArgb(233, 236, 241);
+            _web.DefaultBackgroundColor = Color.FromArgb(233, 236, 241);
 
-            Bounds = new Rectangle(x, y, w, h);
+            var target = new Rectangle(x, y, w, h);
             TopMost = true;
-            Note($"enter island mode bounds={Bounds}");
+            AnimateBounds(target, 340);
+            Note($"enter island mode target={target}");
         }
         catch (Exception ex) { Note("enter island failed: " + ex.Message); }
     }
@@ -431,7 +469,7 @@ public sealed class MainForm : Form
             TopMost = false;
             BackColor = Color.FromArgb(238, 244, 251);
             _web.DefaultBackgroundColor = Color.FromArgb(238, 244, 251);
-            if (_normalBounds.Width > 0) Bounds = _normalBounds;
+            if (_normalBounds.Width > 0) AnimateBounds(_normalBounds, 340);
             Note("exit island mode");
         }
         catch (Exception ex) { Note("exit island failed: " + ex.Message); }
