@@ -4711,6 +4711,9 @@ function setPill(on, opts = {}) {
     return;
   }
 
+  // 退出路径记录（排查谁在调 setPill(false)）
+  try { console.log('[island] setPill(false) ' + new Error().stack.split('\n').slice(1,4).join(' | ')); } catch { }
+
   // 退出：保持岛模式让窗口先变大，完成后再显示主内容
   // （否则窗口变大的过程中会看到拉伸的岛 + 大片空白）
   try {

@@ -477,10 +477,14 @@ public sealed class MainForm : Form
             _island.Bounds = new Rectangle(x, y, w, h);
             _island.TopMost = true;
             _island.Show();
+            // Show() 会应用 StartPosition，必须在显示之后再定位一次
+            _island.SetBounds(x, y, w, h);
             _island.BringToFront();
 
-            // 主窗口直接藏起来：不做任何 resize，也就没有 100ms 的渲染表面重建
-            Hide();
+            // 不能 Hide()：窗口隐藏会让 WebView2 挂起，再显示时要几秒重建
+            // 改成完全透明，渲染管线保持运行
+            Opacity = 0.0;
+            ShowInTaskbar = false;
             Note($"enter island: island window shown at {_island.Bounds}");
         }
         catch (Exception ex) { Note("enter island failed: " + ex.Message); }
@@ -491,9 +495,12 @@ public sealed class MainForm : Form
         if (!_islandMode) return;
         try
         {
+            Note("exit-island called from: " + new System.Diagnostics.StackTrace(1, false).GetFrame(0)?.GetMethod()?.Name);
             _islandMode = false;
             _island?.Hide();
 
+            Opacity = 1.0;
+            ShowInTaskbar = true;
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
