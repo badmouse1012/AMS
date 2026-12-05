@@ -1514,6 +1514,18 @@ html[data-theme="dark"] .pill-player{
 html[data-theme="dark"] .pill-player::before{ background:linear-gradient(180deg, rgba(150,200,255,.10), transparent 42%); }
 
 /* ---- 灵动岛模式：整个窗口只剩岛 ---- */
+/* 主界面返回：窗口到位后内容淡入，避免变形中途露出空白 */
+body.main-returning .titlebar,
+body.main-returning .rail,
+body.main-returning .main,
+body.main-returning .player-bar{
+  animation:main-fade-in .22s var(--ease) both;
+}
+@keyframes main-fade-in{
+  from{ opacity:0; transform:translateY(6px); }
+  to{ opacity:1; transform:none; }
+}
+
 /* 变形期间岛半透明，掩盖内容被拉伸的瞬间 */
 body.morphing .pill-player{
   opacity:.45 !important;
@@ -1568,7 +1580,6 @@ body.island-mode .pill-player{
   top:auto !important;
   right:auto !important;
   width:680px !important;
-  max-width:96vw !important;
   height:150px !important;
   margin:0 !important;
   transform:translateX(-50%) !important;
@@ -4688,18 +4699,29 @@ function setPill(on, opts = {}) {
   el.pillPlayer.setAttribute('aria-hidden', String(!on));
   el.widgetToggle.classList.toggle('on', on);
   document.body.classList.toggle('pill-open', on);
-  document.body.classList.toggle('island-mode', on);
-
-  // 通知宿主：进入/退出灵动岛（窗口变形）
-  try {
-    if (host) host.postMessage(JSON.stringify({ cmd: on ? 'enter-island' : 'exit-island' }));
-  } catch { }
 
   if (on) {
-    // 等窗口尺寸稳定再调画布，避免变形过程中重排
-    setTimeout(() => { try { pillWave.resize(); } catch { } }, 260);
+    // 进入：先切到岛模式，再让窗口缩小
+    document.body.classList.add('island-mode');
+    try {
+      if (host) host.postMessage(JSON.stringify({ cmd: 'enter-island' }));
+    } catch { }
+    setTimeout(() => { try { pillWave.resize(); } catch { } }, 280);
     animateIslandIn();
+    return;
   }
+
+  // 退出：保持岛模式让窗口先变大，完成后再显示主内容
+  // （否则窗口变大的过程中会看到拉伸的岛 + 大片空白）
+  try {
+    if (host) host.postMessage(JSON.stringify({ cmd: 'exit-island' }));
+  } catch { }
+
+  setTimeout(() => {
+    document.body.classList.remove('island-mode');
+    document.body.classList.add('main-returning');
+    setTimeout(() => document.body.classList.remove('main-returning'), 200);
+  }, 290);
 }
 
 /** 灵动岛进场：用 WAAPI 做多段 spring，比 CSS transition 更可控 */
