@@ -4805,6 +4805,31 @@ function paintPillProgress() {
   if (total) total.textContent = dur > 0 ? fmt(dur) : '--:--';
 }
 setInterval(paintPillProgress, 500);
+
+// 把播放状态同步给宿主，供独立岛窗口绘制
+setInterval(() => {
+  try {
+    if (!host) return;
+    const song = curSong();
+    let cur = 0, dur = 0;
+    if (state.mode === 'net' && typeof netAudio !== 'undefined' && netAudio) {
+      cur = netAudio.currentTime || 0;
+      dur = netAudio.duration || 0;
+    } else {
+      cur = state.t || 0;
+      dur = song?.dur || 0;
+    }
+    host.postMessage(JSON.stringify({
+      cmd: 'island-state',
+      title: song?.title || '未播放',
+      sub: (song?.artist || '') + (song?.album ? ' · ' + song.album : ''),
+      playing: !!state.playing,
+      progress: dur > 0 ? clamp(cur / dur, 0, 1) : 0,
+      time: fmt(cur),
+      total: dur > 0 ? fmt(dur) : '--:--'
+    }));
+  } catch { }
+}, 600);
 paintPillProgress();
 document.addEventListener('keydown', (e) => {
   if (e.key === 'w' || e.key === 'W') {

@@ -27,6 +27,7 @@ public sealed class MainForm : Form
     private Rectangle _normalBounds;
     private bool _islandMode;
     private System.Windows.Forms.Timer? _morphTimer;
+    private IslandForm? _island;
     private readonly StringBuilder _log = new();
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
@@ -451,31 +452,36 @@ public sealed class MainForm : Form
         if (_islandMode) return;
         try
         {
-            _normalBounds = Bounds;
             _islandMode = true;
+            _normalBounds = Bounds;
+
+            if (_island == null)
+            {
+                _island = new IslandForm();
+                _island.ExpandRequested += (_, _) => ExitIslandMode();
+                _island.PlayPauseRequested += (_, _) => SendToPage("pill-play");
+                _island.PrevRequested += (_, _) => SendToPage("pill-prev");
+                _island.NextRequested += (_, _) => SendToPage("pill-next");
+            }
 
             var dpi = GetDpiForWindow(Handle);
             if (dpi == 0) dpi = (uint)DeviceDpi;
             var scale = dpi / 96.0;
-
             var wa = Screen.FromHandle(Handle).WorkingArea;
 
-            BackColor = Color.FromArgb(233, 236, 241);
-            _web.DefaultBackgroundColor = Color.FromArgb(233, 236, 241);
+            var w = (int)Math.Round(680 * scale);
+            var h = (int)Math.Round(150 * scale);
+            var x = wa.X + (wa.Width - w) / 2;
+            var y = wa.Bottom - h;
 
-            // 尺寸保持不变，只移动：窗口底部对齐屏幕底部，上方全部移出屏幕
-            // 岛在页面里的固定尺寸（CSS 680x150），窗口收缩到同样大小
-            var islandW = (int)Math.Round(680 * scale);
-            var islandH = (int)Math.Round(150 * scale);
-            var target = new Rectangle(
-                wa.X + (wa.Width - islandW) / 2,
-                wa.Bottom - islandH,
-                islandW,
-                islandH);
+            _island.Bounds = new Rectangle(x, y, w, h);
+            _island.TopMost = true;
+            _island.Show();
+            _island.BringToFront();
 
-            TopMost = true;
-            AnimateTo(target, 280);
-            Note($"enter island: move-only target={target} (size unchanged)");
+            // 主窗口直接藏起来：不做任何 resize，也就没有 100ms 的渲染表面重建
+            Hide();
+            Note($"enter island: island window shown at {_island.Bounds}");
         }
         catch (Exception ex) { Note("enter island failed: " + ex.Message); }
     }
@@ -486,15 +492,29 @@ public sealed class MainForm : Form
         try
         {
             _islandMode = false;
-            TopMost = false;
-            BackColor = Color.FromArgb(238, 244, 251);
-            _web.DefaultBackgroundColor = Color.FromArgb(238, 244, 251);
-            // 一次性复位（不做逐帧 resize，避免卡顿）
+            _island?.Hide();
+
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
             if (_normalBounds.Width > 0)
                 SetBounds(_normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height);
-            Note("exit island mode (instant)");
+
+            Note("exit island mode: main window restored");
         }
         catch (Exception ex) { Note("exit island failed: " + ex.Message); }
+    }
+
+    /// <summary>给页面发一条命令（岛窗口的按钮用）。</summary>
+    private void SendToPage(string cmd)
+    {
+        try
+        {
+            var core = _web.CoreWebView2;
+            if (core == null) return;
+            core.PostWebMessageAsJson("{\"cmd\":\"" + cmd + "\"}");
+        }
+        catch { }
     }
 
     /// <summary>窗口 bounds 平滑过渡（尺寸和位置一起变）。</summary>
@@ -926,6 +946,18 @@ public sealed class MainForm : Form
                             });
                         };
                         lw.Show(this);   // 非模态：ShowDialog 会阻塞 WebView2 的初始化
+                    }
+                    break;
+
+                case "island-state":
+                    {
+                        var t = root.TryGetProperty("title", out var tv) ? tv.GetString() : "";
+                        var sb = root.TryGetProperty("sub", out var sv) ? sv.GetString() : "";
+                        var pl = root.TryGetProperty("playing", out var pv) && pv.ValueKind == System.Text.Json.JsonValueKind.True;
+                        var pg = root.TryGetProperty("progress", out var gv) && gv.ValueKind == System.Text.Json.JsonValueKind.Number ? gv.GetDouble() : 0;
+                        var tm = root.TryGetProperty("time", out var mv) ? mv.GetString() : "00:00";
+                        var tt = root.TryGetProperty("total", out var ov) ? ov.GetString() : "--:--";
+                        _island?.ApplyState(t ?? "", sb ?? "", pl, pg, tm ?? "00:00", tt ?? "--:--");
                     }
                     break;
 
