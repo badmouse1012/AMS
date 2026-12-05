@@ -442,7 +442,10 @@ public sealed class MainForm : Form
         catch (Exception ex) { Note("animate bounds failed: " + ex.Message); }
     }
 
-    /// <summary>把主窗口变形为灵动岛：窄条、底部居中、置顶。</summary>
+    /// <summary>
+    /// 进入灵动岛：窗口尺寸完全不变，只把窗口滑到屏幕下方，
+    /// 让底部露出岛那一条。这样 WebView2 不会 resize，零重排。
+    /// </summary>
     public void EnterIslandMode()
     {
         if (_islandMode) return;
@@ -456,20 +459,23 @@ public sealed class MainForm : Form
             var scale = dpi / 96.0;
 
             var wa = Screen.FromHandle(Handle).WorkingArea;
-            var w = (int)Math.Round(680 * scale);
-            var h = (int)Math.Round(132 * scale);
-            w = Math.Min(w, wa.Width - 40);
-            var x = wa.X + (wa.Width - w) / 2;
-            var y = wa.Y + wa.Height - h - (int)Math.Round(14 * scale);
 
             BackColor = Color.FromArgb(233, 236, 241);
             _web.DefaultBackgroundColor = Color.FromArgb(233, 236, 241);
 
-            var target = new Rectangle(x, y, w, h);
+            // 尺寸保持不变，只移动：窗口底部对齐屏幕底部，上方全部移出屏幕
+            // 岛在页面里的固定尺寸（CSS 680x150），窗口收缩到同样大小
+            var islandW = (int)Math.Round(680 * scale);
+            var islandH = (int)Math.Round(150 * scale);
+            var target = new Rectangle(
+                wa.X + (wa.Width - islandW) / 2,
+                wa.Bottom - islandH,
+                islandW,
+                islandH);
+
             TopMost = true;
-            SetMorphing(true);
-            AnimateBounds(target, 230);
-            Note($"enter island mode target={target}");
+            AnimateTo(target, 280);
+            Note($"enter island: move-only target={target} (size unchanged)");
         }
         catch (Exception ex) { Note("enter island failed: " + ex.Message); }
     }
@@ -483,18 +489,53 @@ public sealed class MainForm : Form
             TopMost = false;
             BackColor = Color.FromArgb(238, 244, 251);
             _web.DefaultBackgroundColor = Color.FromArgb(238, 244, 251);
-            if (_normalBounds.Width > 0)
-            {
-                SetMorphing(true);
-                AnimateBounds(_normalBounds, 230);
-            }
+            if (_normalBounds.Width > 0) AnimateTo(_normalBounds, 280);
             Note("exit island mode");
         }
         catch (Exception ex) { Note("exit island failed: " + ex.Message); }
     }
 
+    /// <summary>窗口 bounds 平滑过渡（尺寸和位置一起变）。</summary>
+    private void AnimateTo(Rectangle to, int durationMs)
+    {
+        try
+        {
+            _morphTimer?.Stop();
+            _morphTimer?.Dispose();
+            _morphTimer = null;
+
+            var from = Bounds;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var timer = new System.Windows.Forms.Timer { Interval = 12 };
+            _morphTimer = timer;
+
+            timer.Tick += (_, _) =>
+            {
+                if (!IsHandleCreated) { timer.Stop(); return; }
+                var t = Math.Min(1.0, sw.Elapsed.TotalMilliseconds / durationMs);
+                // easeOutBack：末尾轻微过冲
+                var e = 1.0 + 2.4 * Math.Pow(t - 1, 3) + 1.4 * Math.Pow(t - 1, 2);
+                var x = (int)Math.Round(from.X + (to.X - from.X) * e);
+                var y = (int)Math.Round(from.Y + (to.Y - from.Y) * e);
+                var w = Math.Max(120, (int)Math.Round(from.Width + (to.Width - from.Width) * e));
+                var h = Math.Max(60, (int)Math.Round(from.Height + (to.Height - from.Height) * e));
+                try { Bounds = new Rectangle(x, y, w, h); } catch { }
+                if (t >= 1.0)
+                {
+                    timer.Stop();
+                    try { Bounds = to; } catch { }
+                }
+            };
+            timer.Start();
+        }
+        catch (Exception ex) { Note("animate location failed: " + ex.Message); }
+    }
+
     private void LayoutWindow()
     {
+        // 灵动岛模式下窗口位置/尺寸是受控的，绝不能被重新居中
+        if (_islandMode) return;
+
         var wa = Screen.PrimaryScreen!.WorkingArea;
         var dpi = GetDpiForWindow(Handle);
         if (dpi == 0) dpi = (uint)DeviceDpi;
