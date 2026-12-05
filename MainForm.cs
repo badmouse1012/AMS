@@ -489,8 +489,10 @@ public sealed class MainForm : Form
             TopMost = false;
             BackColor = Color.FromArgb(238, 244, 251);
             _web.DefaultBackgroundColor = Color.FromArgb(238, 244, 251);
-            if (_normalBounds.Width > 0) AnimateTo(_normalBounds, 280);
-            Note("exit island mode");
+            // 一次性复位（不做逐帧 resize，避免卡顿）
+            if (_normalBounds.Width > 0)
+                SetBounds(_normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height);
+            Note("exit island mode (instant)");
         }
         catch (Exception ex) { Note("exit island failed: " + ex.Message); }
     }
