@@ -393,6 +393,18 @@ public sealed class MainForm : Form
         catch { }
     }
 
+    /// <summary>变形期间通知页面冻结动画，减少每帧重排。</summary>
+    private void SetMorphing(bool on)
+    {
+        try
+        {
+            var core = _web.CoreWebView2;
+            if (core == null) return;
+            core.PostWebMessageAsJson("{\"cmd\":\"morphing\"," + "\"on\":" + (on ? "true" : "false") + "}");
+        }
+        catch { }
+    }
+
     /// <summary>窗口 bounds 的平滑过渡（带回弹）。</summary>
     private void AnimateBounds(Rectangle to, int durationMs)
     {
@@ -422,6 +434,7 @@ public sealed class MainForm : Form
                 {
                     timer.Stop();
                     try { Bounds = to; } catch { }
+                    SetMorphing(false);
                 }
             };
             timer.Start();
@@ -454,7 +467,8 @@ public sealed class MainForm : Form
 
             var target = new Rectangle(x, y, w, h);
             TopMost = true;
-            AnimateBounds(target, 340);
+            SetMorphing(true);
+            AnimateBounds(target, 230);
             Note($"enter island mode target={target}");
         }
         catch (Exception ex) { Note("enter island failed: " + ex.Message); }
@@ -469,7 +483,11 @@ public sealed class MainForm : Form
             TopMost = false;
             BackColor = Color.FromArgb(238, 244, 251);
             _web.DefaultBackgroundColor = Color.FromArgb(238, 244, 251);
-            if (_normalBounds.Width > 0) AnimateBounds(_normalBounds, 340);
+            if (_normalBounds.Width > 0)
+            {
+                SetMorphing(true);
+                AnimateBounds(_normalBounds, 230);
+            }
             Note("exit island mode");
         }
         catch (Exception ex) { Note("exit island failed: " + ex.Message); }

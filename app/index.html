@@ -1514,6 +1514,21 @@ html[data-theme="dark"] .pill-player{
 html[data-theme="dark"] .pill-player::before{ background:linear-gradient(180deg, rgba(150,200,255,.10), transparent 42%); }
 
 /* ---- 灵动岛模式：整个窗口只剩岛 ---- */
+/* 变形期间岛半透明，掩盖内容被拉伸的瞬间 */
+body.morphing .pill-player{
+  opacity:.45 !important;
+  filter:blur(2.5px);
+  transition:none !important;
+}
+
+/* 窗口变形期间：禁掉过渡和动画，避免每帧重排 */
+body.morphing *,
+body.morphing *::before,
+body.morphing *::after{
+  transition:none !important;
+  animation:none !important;
+}
+
 body.island-mode{
   overflow:hidden !important;
   background:transparent !important;
@@ -1590,7 +1605,11 @@ body.island-mode .pill-play:hover{ background:#2a3547 !important; }
 body.island-mode .pill-now,
 body.island-mode .pill-total{ color:rgba(24,36,54,.45) !important; }
 body.island-mode .pill-bar{ background:rgba(24,36,54,.1) !important; }
-body.island-mode .pill-wave{ opacity:.22 !important; filter:invert(1) hue-rotate(180deg); }
+body.island-mode .pill-wave{
+  opacity:.22 !important;
+  filter:invert(1) hue-rotate(180deg);
+  pointer-events:none !important;   /* 拖岛时不要让点击落到波形上（会变成拖动进度） */
+}
 body.island-mode .pill-cover{ box-shadow:0 4px 12px -4px rgba(20,30,48,.35); }
 
 /* 右下角「展开」按钮 */
@@ -6515,6 +6534,10 @@ if (host) {
 
       case 'pl-tracks':
         onTracks(m.id, m.data);
+        break;
+
+      case 'morphing':
+        document.body.classList.toggle('morphing', !!m.on);
         break;
 
       case 'ask-close':
