@@ -24,6 +24,8 @@ public sealed class MainForm : Form
     private bool _trayRequested;
     private static readonly Guid TrayIconId = new("8F77F923-6D7D-4FB7-9F0C-6A8B2A6D9E31");
     private bool _forceExit;
+    private Rectangle _normalBounds;
+    private bool _islandMode;
     private readonly StringBuilder _log = new();
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
@@ -388,6 +390,51 @@ public sealed class MainForm : Form
             DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
         }
         catch { }
+    }
+
+    /// <summary>把主窗口变形为灵动岛：窄条、底部居中、置顶。</summary>
+    public void EnterIslandMode()
+    {
+        if (_islandMode) return;
+        try
+        {
+            _normalBounds = Bounds;
+            _islandMode = true;
+
+            var dpi = GetDpiForWindow(Handle);
+            if (dpi == 0) dpi = (uint)DeviceDpi;
+            var scale = dpi / 96.0;
+
+            var wa = Screen.FromHandle(Handle).WorkingArea;
+            var w = (int)Math.Round(680 * scale);
+            var h = (int)Math.Round(118 * scale);
+            w = Math.Min(w, wa.Width - 40);
+            var x = wa.X + (wa.Width - w) / 2;
+            var y = wa.Y + wa.Height - h - (int)Math.Round(14 * scale);
+
+            BackColor = Color.FromArgb(10, 10, 14);
+            _web.DefaultBackgroundColor = Color.FromArgb(10, 10, 14);
+
+            Bounds = new Rectangle(x, y, w, h);
+            TopMost = true;
+            Note($"enter island mode bounds={Bounds}");
+        }
+        catch (Exception ex) { Note("enter island failed: " + ex.Message); }
+    }
+
+    public void ExitIslandMode()
+    {
+        if (!_islandMode) return;
+        try
+        {
+            _islandMode = false;
+            TopMost = false;
+            BackColor = Color.FromArgb(238, 244, 251);
+            _web.DefaultBackgroundColor = Color.FromArgb(238, 244, 251);
+            if (_normalBounds.Width > 0) Bounds = _normalBounds;
+            Note("exit island mode");
+        }
+        catch (Exception ex) { Note("exit island failed: " + ex.Message); }
     }
 
     private void LayoutWindow()
@@ -780,6 +827,14 @@ public sealed class MainForm : Form
                         };
                         lw.Show(this);   // 非模态：ShowDialog 会阻塞 WebView2 的初始化
                     }
+                    break;
+
+                case "enter-island":
+                    EnterIslandMode();
+                    break;
+
+                case "exit-island":
+                    ExitIslandMode();
                     break;
 
                 case "tray":

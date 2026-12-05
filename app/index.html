@@ -1513,6 +1513,66 @@ html[data-theme="dark"] .pill-player{
 }
 html[data-theme="dark"] .pill-player::before{ background:linear-gradient(180deg, rgba(150,200,255,.10), transparent 42%); }
 
+/* ---- 灵动岛模式：整个窗口只剩岛 ---- */
+body.island-mode{
+  overflow:hidden !important;
+  background:transparent !important;
+}
+body.island-mode .titlebar,
+body.island-mode .rail,
+body.island-mode .main,
+body.island-mode .player-bar,
+body.island-mode .sidebar,
+body.island-mode .dock,
+body.island-mode .toast-wrap,
+body.island-mode .brand{
+  display:none !important;
+}
+
+/* .stage 是灵动岛的父容器，不能整个藏掉 —— 只藏它的其它孩子 */
+body.island-mode .stage{
+  display:block !important;
+  padding:0 !important;
+  background:transparent !important;
+  border:0 !important;
+  box-shadow:none !important;
+  overflow:visible !important;
+}
+body.island-mode .stage > *:not(#pillPlayer){
+  display:none !important;
+}
+body.island-mode .stage > #pillPlayer{
+  display:flex !important;
+}
+
+body.island-mode .pill-player{
+  position:fixed !important;
+  left:10px !important;
+  right:10px !important;
+  top:10px !important;
+  bottom:10px !important;
+  width:auto !important;
+  margin:0 !important;
+  transform:none !important;
+  border-radius:30px;
+  /* 不透明深色：省掉 backdrop-filter 的大开销（帧率关键） */
+  background:linear-gradient(168deg, #16161d, #0a0a0f) !important;
+  backdrop-filter:none !important;
+  -webkit-backdrop-filter:none !important;
+  border:1px solid rgba(255,255,255,.10) !important;
+  box-shadow:0 18px 40px -22px rgba(0,0,0,.9) !important;
+  opacity:1;
+  pointer-events:auto;
+  will-change:transform, opacity;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  padding:14px 20px !important;
+}
+
+body.island-mode .pill-wave{ opacity:.5; }
+body.island-mode .pill-progress{ margin-top:10px; }
+
 /* ---- 灵动岛内部 ---- */
 .pill-player.show{
   transform:translate(-50%, 0) scale(1);
@@ -4548,15 +4608,46 @@ el.themeSwitch.addEventListener('pointerdown', () => {
 });
 
 /* ---- pill widget ---- */
-function setPill(on) {
+function setPill(on, opts = {}) {
+  if (state.pill === on) return;
   state.pill = on;
+
   el.pillPlayer.classList.toggle('show', on);
   el.pillPlayer.setAttribute('aria-hidden', String(!on));
   el.widgetToggle.classList.toggle('on', on);
   document.body.classList.toggle('pill-open', on);
+  document.body.classList.toggle('island-mode', on);
+
+  // 通知宿主：进入/退出灵动岛（窗口变形）
+  try {
+    if (host) host.postMessage(JSON.stringify({ cmd: on ? 'enter-island' : 'exit-island' }));
+  } catch { }
+
   if (on) {
-    setTimeout(() => pillWave.resize(), 60);
+    // 等窗口尺寸稳定再调画布，避免变形过程中重排
+    setTimeout(() => { try { pillWave.resize(); } catch { } }, 260);
+    animateIslandIn();
   }
+}
+
+/** 灵动岛进场：用 WAAPI 做多段 spring，比 CSS transition 更可控 */
+function animateIslandIn() {
+  const pill = el.pillPlayer;
+  if (!pill || !pill.animate) return;
+  pill.animate(
+    [
+      { transform: 'translateY(120%) scale(.72)', opacity: 0, offset: 0,
+        easing: 'cubic-bezier(.16,.9,.28,1)' },
+      { transform: 'translateY(-7%) scale(1.045)', opacity: 1, offset: 0.46,
+        easing: 'cubic-bezier(.34,1.46,.6,1)' },
+      { transform: 'translateY(2.5%) scale(.985)', opacity: 1, offset: 0.74,
+        easing: 'cubic-bezier(.34,1.46,.6,1)' },
+      { transform: 'translateY(-1%) scale(1.006)', opacity: 1, offset: 0.89,
+        easing: 'ease-out' },
+      { transform: 'translateY(0) scale(1)', opacity: 1, offset: 1 }
+    ],
+    { duration: 780, fill: 'both' }
+  ).onfinish = (ev) => { if (ev.target) ev.target.cancel(); };
 }
 el.widgetToggle.addEventListener('click', () => setPill(!state.pill));
 
