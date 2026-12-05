@@ -3171,15 +3171,15 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
         </svg>
       </div>
       <h2 class="close-title">要退到哪里？</h2>
-      <p class="close-sub">留在托盘可以继续播放，随时双击图标回来。</p>
+      <p class="close-sub">收进灵动岛继续播放，点岛上的封面就能回来。</p>
       <div class="close-actions">
         <button class="close-btn tray" id="closeMin" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><rect x="3" y="5" width="18" height="14" rx="2.4"/></svg>
           <span>最小化到任务栏</span>
         </button>
-        <button class="close-btn tray2" id="closeTray" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/><path d="M12 4v10m0 0 4-4m-4 4-4-4"/></svg>
-          <span>收进托盘</span>
+        <button class="close-btn tray2" id="closeIsland" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="8" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
+          <span>进入灵动岛</span>
         </button>
         <button class="close-btn quit" id="closeQuit" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
@@ -5876,12 +5876,10 @@ function decideClose(kind) {
     return;
   }
 
-  if (kind === 'tray') {
-    // 先提示用户去哪找，再隐藏窗口
-    toast('已最小化到托盘 · 点任务栏右下角 ^ 找回我');
+  if (kind === 'island') {
     setTimeout(() => {
-      try { if (host) host.postMessage(JSON.stringify({ cmd: 'tray' })); } catch { }
-    }, 2000);
+      try { setPill(true); } catch { }
+    }, 120);
     return;
   }
 
@@ -5891,7 +5889,7 @@ function decideClose(kind) {
 }
 
 $('#closeMin').addEventListener('click', () => decideClose('min'));
-$('#closeTray').addEventListener('click', () => decideClose('tray'));
+$('#closeIsland').addEventListener('click', () => decideClose('island'));
 $('#closeQuit').addEventListener('click', () => decideClose('quit'));
 $('#closeCancel').addEventListener('click', closeCloseChoice);
 $('#closeScrim').addEventListener('click', closeCloseChoice);
