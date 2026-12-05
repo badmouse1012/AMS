@@ -4651,6 +4651,17 @@ function animateIslandIn() {
 }
 el.widgetToggle.addEventListener('click', () => setPill(!state.pill));
 
+// 灵动岛：点封面恢复主窗口
+const pillCoverEl = $('#pillCover');
+if (pillCoverEl) {
+  pillCoverEl.addEventListener('click', (e) => {
+    if (!document.body.classList.contains('island-mode')) return;
+    e.stopPropagation();
+    setPill(false);
+  });
+  pillCoverEl.style.cursor = 'pointer';
+}
+
 // 灵动岛：上一首 / 下一首 / 进度
 const pillPrev = $('#pillPrev');
 const pillNext = $('#pillNext');
