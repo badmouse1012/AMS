@@ -1403,6 +1403,29 @@ html[data-theme="dark"] .badge{ background:rgba(255,255,255,.055); border-color:
 }
 .badge:hover{ transform:translateY(-1px); color:var(--ink-1); }
 
+.vol-ico{
+  width:26px; height:26px;
+  display:grid; place-items:center;
+  border:0; background:transparent;
+  color:var(--ink-2);
+  cursor:pointer;
+  border-radius:8px;
+  transition:background .2s var(--ease), color .2s var(--ease), transform .18s var(--spring);
+}
+.vol-ico:hover{ background:var(--hover); color:var(--ink-1); }
+.vol-ico:active{ transform:scale(.9); }
+.vol-ico svg{ width:15px; height:15px; }
+
+.vol .track{
+  transition:width .32s var(--ease), opacity .26s var(--ease), margin .32s var(--ease);
+  overflow:hidden;
+}
+.vol.collapsed .track{
+  width:0 !important;
+  opacity:0;
+  margin-left:0 !important;
+}
+
 .vol{ display:flex; align-items:center; gap:8px; width:96px; }
 .vol svg{ width:14px; height:14px; color:var(--ink-3); flex:none; }
 .vol .track{
@@ -2912,8 +2935,10 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
         <div class="dock-right">
           <span class="badge" id="modeBadge"><i></i><span>波形进度条就绪</span></span>
           <div class="vol" id="volBox">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 9.5h3l4-3.4v11.8l-4-3.4H4z"/><path d="M16 9.2a4.2 4.2 0 0 1 0 5.6"/><path d="M18.6 6.6a8 8 0 0 1 0 10.8"/></svg>
-            <div class="track"><span class="fill" id="volFill"></span><span class="knob" id="volKnob"></span></div>
+            <button class="vol-ico" id="volIco" type="button" aria-label="音量">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 9.5h3l4-3.4v11.8l-4-3.4H4z"/><path d="M16 9.2a4.2 4.2 0 0 1 0 5.6"/><path d="M18.6 6.6a8 8 0 0 1 0 10.8"/></svg>
+            </button>
+            <div class="track" id="volTrack"><span class="fill" id="volFill"></span><span class="knob" id="volKnob"></span></div>
           </div>
           <button class="widget-btn" id="widgetToggle" title="呼出迷你胶囊播放器 (W)" aria-label="迷你播放器">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="9" width="18" height="6.4" rx="3.2"/><circle cx="17.6" cy="12.2" r="1.1" fill="currentColor" stroke="none"/></svg>
@@ -4325,13 +4350,19 @@ attachSeek(el.pillWaveWrap, null);
 
 /* ---- volume ---- */
 function setVolFrom(e) {
-  const r = el.volBox.getBoundingClientRect();
   const track = el.volBox.querySelector('.track').getBoundingClientRect();
   const p = clamp((e.clientX - track.left) / track.width, 0, 1);
   state.vol = p;
   el.volFill.style.width = (p * 100) + '%';
   el.volKnob.style.left = (p * 100) + '%';
-  if (state.audioReady) Pad.setLevel(p);
+  applyVolume(p);
+}
+
+/** 音量同时作用于合成音和真实音频（在线播放的 <audio>） */
+function applyVolume(p) {
+  try { if (state.audioReady) Pad.setLevel(p); } catch { }
+  try { if (typeof netAudio !== 'undefined' && netAudio) netAudio.volume = p; } catch { }
+  try { localStorage.setItem('ams.vol', String(p)); } catch { }
 }
 ['pointerdown', 'pointermove'].forEach((ev) => {
   el.volBox.addEventListener(ev, (e) => {
@@ -4347,8 +4378,26 @@ function setVolFrom(e) {
 ['pointerup', 'pointercancel'].forEach((ev) => {
   el.volBox.addEventListener(ev, () => { delete el.volBox.dataset.drag; });
 });
+
+// 点图标收起/展开滑杆
+const volIco = $('#volIco');
+if (volIco) {
+  volIco.addEventListener('click', (e) => {
+    e.stopPropagation();
+    el.volBox.classList.toggle('collapsed');
+    try { localStorage.setItem('ams.volCollapsed', el.volBox.classList.contains('collapsed') ? '1' : '0'); } catch { }
+  });
+  try {
+    if (localStorage.getItem('ams.volCollapsed') === '1') el.volBox.classList.add('collapsed');
+  } catch { }
+}
+try {
+  const savedVol = localStorage.getItem('ams.vol');
+  if (savedVol !== null) state.vol = clamp(Number(savedVol), 0, 1);
+} catch { }
 el.volFill.style.width = (state.vol * 100) + '%';
 el.volKnob.style.left = (state.vol * 100) + '%';
+applyVolume(state.vol);
 
 /* ---- theme ---- */
 /* 彩蛋：连续切换 5 次（2.6 秒内），界面变成粉色 #FFB6C1 */
