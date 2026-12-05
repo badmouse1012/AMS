@@ -476,7 +476,18 @@ public sealed class MainForm : Form
             CoreWebView2Environment env;
             try
             {
-                var envOpts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+                // GPU 加速 + 关闭后台节流：否则透明模糊和动画会掉帧
+                var args = string.Join(" ",
+                    "--autoplay-policy=no-user-gesture-required",
+                    "--enable-gpu-rasterization",
+                    "--enable-zero-copy",
+                    "--ignore-gpu-blocklist",
+                    "--enable-native-gpu-memory-buffers",
+                    "--disable-background-timer-throttling",
+                    "--disable-backgrounding-occluded-windows",
+                    "--disable-renderer-backgrounding",
+                    "--disable-features=CalculateNativeWinOcclusion");
+                var envOpts = new CoreWebView2EnvironmentOptions(args);
                 env = await CoreWebView2Environment.CreateAsync(null, dataDir, envOpts);
                 await _web.EnsureCoreWebView2Async(env);
             }
