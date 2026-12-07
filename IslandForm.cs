@@ -23,6 +23,15 @@ public sealed class IslandForm : Form
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
     [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hObject);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
+
+    [StructLayout(LayoutKind.Sequential)] private struct BITMAPINFOHEADER
+    {
+        public uint biSize; public int biWidth; public int biHeight; public ushort biPlanes; public ushort biBitCount;
+        public uint biCompression; public uint biSizeImage; public int biXPelsPerMeter; public int biYPelsPerMeter;
+        public uint biClrUsed; public uint biClrImportant;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct BITMAPINFO { public BITMAPINFOHEADER bmiHeader; public uint bmiColors; }
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
     private const int HTCAPTION = 0x2;
@@ -47,15 +56,18 @@ public sealed class IslandForm : Form
     private Rectangle _btnExpand;
 
     private readonly Stopwatch _sw = new();
-    private double _fade = 1;
-    private double _scaleX = 1;
     private int _slide;
     private bool _closing;
     private Action? _afterClose;
-    private Bitmap? _surface;   // 内容缓存：非预乘，仅状态/尺寸变化时重绘
-    private Bitmap? _frame;     // 每帧合成：内容×动画透明度，预乘后提交
-    private byte[]? _scratch;
+    private Bitmap? _surface;        // 内容缓存（非预乘），仅状态/尺寸变化时重绘
+    private byte[]? _contentPremul;  // 预乘后的内容字节，动画帧按透明度快速缩放
+    private IntPtr _memDc;           // 持久内存 DC + DIB 段，避免每帧创建/销毁 GDI 对象
+    private IntPtr _dib;
+    private IntPtr _dibBits;
+    private int _dibW, _dibH;
     private bool _contentDirty = true;
+    private bool _needsPush = true;
+    private int _lastSlide;
 
     public event EventHandler? ExpandRequested;
     public event EventHandler? PlayPauseRequested;
@@ -88,7 +100,7 @@ public sealed class IslandForm : Form
         }
     }
 
-    /// <summary>入场：弹簧式展开 + 自屏幕底边上滑 + 淡入。</summary>
+    /// <summary>入场：回弹式上滑（easeOutBack 过冲）+ 淡入。</summary>
     public void AnimateIn()
     {
         _closing = false;
@@ -139,7 +151,9 @@ public sealed class IslandForm : Form
         var h = ClientSize.Height;
         if (w <= 0 || h <= 0 || !IsHandleCreated || !Visible) return;
 
-        // 动画进度：入场 480ms 弹簧展开+上滑+淡入；退场 260ms 收缩+下滑+淡出
+        // 动画进度：入场 480ms 回弹上滑+淡入；退场 260ms 下滑+淡出。
+        // 不做水平缩放：GDI 带 alpha 的拉伸是软件路径且极慢（实测掉帧根源），
+        // 弹簧感改由纵向位移的 easeOutBack 过冲实现，ULW 始终等尺寸提交。
         double alpha;
         if (_closing)
         {
@@ -147,7 +161,6 @@ public sealed class IslandForm : Form
             var eic = EaseInCubic(t);
             alpha = 1 - eic;
             _slide = (int)(46 * S * eic);
-            _scaleX = 1 - 0.25 * eic;
             if (t >= 1)
             {
                 _tick.Stop();
@@ -164,71 +177,114 @@ public sealed class IslandForm : Form
         {
             var t = _sw.Elapsed.TotalMilliseconds / 480;
             alpha = Math.Min(1, t * 2.5);
-            _slide = (int)(70 * S * (1 - EaseOutCubic(t)));
-            _scaleX = 0.62 + 0.38 * EaseOutBack(t);
+            _slide = (int)(70 * S * (1 - EaseOutBack(t)));
         }
         else
         {
             alpha = 1;
             _slide = 0;
-            _scaleX = 1;
             if (_sw.IsRunning) _sw.Stop();
         }
-        _fade = alpha;
 
-        // 静止且内容没变：不提交，省 CPU（动画期间每帧提交）
-        if (!_sw.IsRunning && !_closing && !_contentDirty) return;
+        // 静止且内容/位置没变：不提交，省 CPU
+        if (!_sw.IsRunning && !_closing && !_contentDirty && !_needsPush && _slide == _lastSlide) return;
 
-        if (_surface == null || _surface.Width != w || _surface.Height != h)
-        {
-            _surface?.Dispose();
-            _surface = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            _frame?.Dispose();
-            _frame = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            _contentDirty = true;
-        }
+        EnsureSurface(w, h);
         if (_contentDirty)
         {
-            using (var g = Graphics.FromImage(_surface))
+            using (var g = Graphics.FromImage(_surface!))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                 g.Clear(Color.Transparent);
                 PaintContent(g, w, h, S);
             }
+            CachePremul();
             _contentDirty = false;
         }
-        Compose((byte)Math.Round(255 * alpha));
+        FillFrame((byte)Math.Round(255 * alpha));
         PushLayered();
+        _needsPush = false;
+        _lastSlide = _slide;
     }
 
-    /// <summary>每帧只做 内容×透明度+预乘 的字节级合成，比整幅 GDI+ 重绘便宜一个数量级。</summary>
-    private void Compose(byte constAlpha)
+    private void EnsureSurface(int w, int h)
     {
-        if (_surface == null || _frame == null) return;
+        if (_surface != null && _surface.Width == w && _surface.Height == h && _dib != IntPtr.Zero) return;
+        _surface?.Dispose();
+        _surface = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        if (_dib != IntPtr.Zero) { DeleteObject(_dib); _dib = IntPtr.Zero; }
+        if (_memDc == IntPtr.Zero)
+        {
+            var screen = GetDC(IntPtr.Zero);
+            _memDc = CreateCompatibleDC(screen);
+            ReleaseDC(IntPtr.Zero, screen);
+        }
+        var bi = new BITMAPINFO
+        {
+            bmiHeader = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = w,
+                biHeight = -h, // top-down
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0
+            }
+        };
+        _dib = CreateDIBSection(_memDc, ref bi, 0, out _dibBits, IntPtr.Zero, 0);
+        SelectObject(_memDc, _dib);
+        _dibW = w; _dibH = h;
+        _contentDirty = true;
+    }
+
+    /// <summary>内容重绘后缓存一份预乘字节；动画帧只需按透明度缩放，满透明度直接拷贝。</summary>
+    private void CachePremul()
+    {
+        if (_surface == null) return;
         var rect = new Rectangle(0, 0, _surface.Width, _surface.Height);
-        var src = _surface.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        var dst = _frame.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        var data = _surface.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
-            var stride = src.Stride;
-            var bytes = stride * _surface.Height;
-            if (_scratch == null || _scratch.Length < bytes * 2) _scratch = new byte[bytes * 2];
-            Marshal.Copy(src.Scan0, _scratch, 0, bytes);
+            var bytes = data.Stride * _surface.Height;
+            if (_contentPremul == null || _contentPremul.Length != bytes) _contentPremul = new byte[bytes];
+            Marshal.Copy(data.Scan0, _contentPremul, 0, bytes);
             for (var i = 0; i < bytes; i += 4)
             {
-                var a = _scratch[i + 3] * constAlpha / 255;
-                _scratch[bytes + i] = (byte)(_scratch[i] * a / 255);
-                _scratch[bytes + i + 1] = (byte)(_scratch[i + 1] * a / 255);
-                _scratch[bytes + i + 2] = (byte)(_scratch[i + 2] * a / 255);
-                _scratch[bytes + i + 3] = (byte)a;
+                var a = _contentPremul[i + 3];
+                if (a == 255) continue;
+                if (a == 0) { _contentPremul[i] = 0; _contentPremul[i + 1] = 0; _contentPremul[i + 2] = 0; continue; }
+                _contentPremul[i] = (byte)(_contentPremul[i] * a / 255);
+                _contentPremul[i + 1] = (byte)(_contentPremul[i + 1] * a / 255);
+                _contentPremul[i + 2] = (byte)(_contentPremul[i + 2] * a / 255);
             }
-            Marshal.Copy(_scratch, bytes, dst.Scan0, bytes);
         }
-        finally
+        finally { _surface.UnlockBits(data); }
+    }
+
+    /// <summary>把预乘内容按动画透明度写入 DIB：255 时整块拷贝，否则单次字节级缩放。</summary>
+    private void FillFrame(byte ca)
+    {
+        if (_contentPremul == null || _dibBits == IntPtr.Zero) return;
+        var bytes = _dibW * 4 * _dibH;
+        if (ca == 255)
         {
-            _surface.UnlockBits(src);
-            _frame.UnlockBits(dst);
+            unsafe { fixed (byte* src = _contentPremul) Buffer.MemoryCopy(src, (byte*)_dibBits, bytes, bytes); }
+            return;
+        }
+        unsafe
+        {
+            fixed (byte* src = _contentPremul)
+            {
+                var dst = (byte*)_dibBits;
+                for (var i = 0; i < bytes; i += 4)
+                {
+                    dst[i] = (byte)(src[i] * ca / 255);
+                    dst[i + 1] = (byte)(src[i + 1] * ca / 255);
+                    dst[i + 2] = (byte)(src[i + 2] * ca / 255);
+                    dst[i + 3] = (byte)(src[i + 3] * ca / 255);
+                }
+            }
         }
     }
 
@@ -378,29 +434,21 @@ public sealed class IslandForm : Form
         g.DrawLine(pen, inner.Right, inner.Bottom, inner.Right, inner.Bottom - len);
     }
 
-    /// <summary>把位图以逐像素 alpha 提交到分层窗口；_fade/_slide 驱动淡入淡出与滑动。</summary>
+    /// <summary>把 DIB 以逐像素 alpha 提交到分层窗口；等尺寸提交走 ULW 快路径，_slide 驱动滑动。</summary>
     private void PushLayered()
     {
-        if (_frame == null) return;
+        if (_dib == IntPtr.Zero || _memDc == IntPtr.Zero) return;
         var screenDc = GetDC(IntPtr.Zero);
-        var memDc = CreateCompatibleDC(screenDc);
-        var hBmp = _frame.GetHbitmap(Color.FromArgb(0));
-        var old = SelectObject(memDc, hBmp);
         try
         {
-            // 水平缩放动画：表面尺寸不变，靠目标矩形缩放（ULW 自动拉伸）
-            var dw = (int)Math.Round(_frame.Width * _scaleX);
-            var dst = new POINT { x = Left + (_frame.Width - dw) / 2, y = Top + _slide };
+            var dst = new POINT { x = Left, y = Top + _slide };
             var src = new POINT { x = 0, y = 0 };
-            var size = new SIZE { cx = dw, cy = _frame.Height };
-            var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 }; // 透明度已 bake 进 _frame
-            UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
+            var size = new SIZE { cx = _dibW, cy = _dibH };
+            var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 }; // 透明度已 bake 进 DIB
+            UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
         }
         finally
         {
-            SelectObject(memDc, old);
-            DeleteObject(hBmp);
-            DeleteDC(memDc);
             ReleaseDC(IntPtr.Zero, screenDc);
         }
     }
@@ -411,7 +459,7 @@ public sealed class IslandForm : Form
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
-        // 入场/退场动画期间表面在缩放，按钮命中会错位，忽略点击
+        // 入场/退场动画期间窗口在位移，按钮命中会错位，忽略点击
         if (_sw.IsRunning) return;
 
         if (_btnPlay.Contains(e.Location)) { PlayPauseRequested?.Invoke(this, EventArgs.Empty); return; }
@@ -442,7 +490,13 @@ public sealed class IslandForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _tick.Stop(); _tick.Dispose(); _surface?.Dispose(); _frame?.Dispose(); }
+        if (disposing)
+        {
+            _tick.Stop(); _tick.Dispose();
+            _surface?.Dispose();
+            if (_dib != IntPtr.Zero) DeleteObject(_dib);
+            if (_memDc != IntPtr.Zero) DeleteDC(_memDc);
+        }
         base.Dispose(disposing);
     }
 }
