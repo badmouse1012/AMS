@@ -6506,6 +6506,11 @@ if (host) {
     let m;
     try { m = JSON.parse(ev.data); } catch { return; }
     switch (m.cmd) {
+      case 'exit-island':
+        // 宿主（独立岛窗口的返回按钮）通知退出：走与页内按钮相同的完整退出流程
+        setPill(false);
+        break;
+
       case 'settings':
         Object.assign(settings, m.settings || {});
         if (!Array.isArray(settings.localFiles)) settings.localFiles = [];
