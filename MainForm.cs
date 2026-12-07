@@ -456,7 +456,8 @@ public sealed class MainForm : Form
         {
             _islandMode = true;
             _normalBounds = Bounds;
-            ShowInTaskbar = false;
+            // 注意：不要切换 ShowInTaskbar！该属性会重建窗口句柄，WebView2 子窗口随之丢失，
+            // 返回时整页白屏数秒。窗口全透明期间任务栏缩略图本就是空白，保留按钮无副作用。
 
             if (_island == null)
             {
@@ -485,7 +486,7 @@ public sealed class MainForm : Form
             _island.BringToFront();
             _island.AnimateIn();
 
-            FadeMain(0, 240, null);
+            FadeMain(0, 280, null);
             Note($"enter island: island window shown at {_island.Bounds}");
         }
         catch (Exception ex) { Note("enter island failed: " + ex.Message); }
@@ -500,7 +501,6 @@ public sealed class MainForm : Form
             _islandMode = false;
 
             // 先恢复主窗口几何（此时仍透明），等岛退场完成再淡入，避免两个窗口同时抢视觉
-            ShowInTaskbar = true;
             Show();
             WindowState = FormWindowState.Normal;
             if (_normalBounds.Width > 0)
@@ -508,7 +508,10 @@ public sealed class MainForm : Form
 
             void Restore()
             {
-                FadeMain(1, 260, null);
+                // 通知页面退出 island-mode（独立岛窗口的返回按钮不经过页面 setPill，
+                // 不通知的话主内容保持隐藏 → 返回后整页白屏）
+                SendToPage("exit-island");
+                FadeMain(1, 300, null);
                 Activate();
                 Note("exit island mode: main window restored");
             }
