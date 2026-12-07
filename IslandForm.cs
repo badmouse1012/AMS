@@ -1,21 +1,37 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace AMS;
 
 /// <summary>
-/// 灵动岛窗口：自绘、带圆角、可拖动、右上角有返回按钮。
+/// 灵动岛窗口：分层窗口 + 逐像素 alpha 自绘，四角真圆角（抗锯齿）、可拖动、右上角有返回按钮。
+/// 不用 Region 裁圆角：GDI 区域是硬锯齿，且在本机上裁不干净（圆角外漏直角底色）。
 /// </summary>
 public sealed class IslandForm : Form
 {
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool UpdateLayeredWindow(IntPtr hWnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hObject);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
     private const int HTCAPTION = 0x2;
+    private const int WS_EX_LAYERED = 0x80000;
+    private const int ULW_ALPHA = 0x2;
+
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int x; public int y; }
+    [StructLayout(LayoutKind.Sequential)] private struct SIZE { public int cx; public int cy; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] private struct BLENDFUNCTION { public byte BlendOp; public byte BlendFlags; public byte SourceConstantAlpha; public byte AlphaFormat; }
 
     private readonly System.Windows.Forms.Timer _tick;
     private string _title = "";
@@ -30,6 +46,14 @@ public sealed class IslandForm : Form
     private Rectangle _btnNext;
     private Rectangle _btnExpand;
 
+    private readonly Stopwatch _sw = new();
+    private double _fade = 1;
+    private int _slide;
+    private bool _closing;
+    private Action? _afterClose;
+    private Bitmap? _surface;
+    private byte[]? _scratch;
+
     public event EventHandler? ExpandRequested;
     public event EventHandler? PlayPauseRequested;
     public event EventHandler? PrevRequested;
@@ -42,14 +66,50 @@ public sealed class IslandForm : Form
         StartPosition = FormStartPosition.Manual;
         // 关键：关掉自动缩放，否则 1020x225 会被除以 DPI 比例变成 680x150
         AutoScaleMode = AutoScaleMode.None;
-        BackColor = Color.FromArgb(240, 243, 248);
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
 
-        _tick = new System.Windows.Forms.Timer { Interval = 250 };
-        _tick.Tick += (_, _) => Invalidate();
+        // 与 SplashForm 同款：计时器直接驱动 Render()，不依赖 WM_PAINT
+        // （本机分层窗口的绘制消息不可靠，靠 OnPaint 驱动会整窗不显示）
+        _tick = new System.Windows.Forms.Timer { Interval = 16 };
+        _tick.Tick += (_, _) => Render();
         _tick.Start();
     }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_LAYERED;
+            return cp;
+        }
+    }
+
+    /// <summary>入场：淡入 + 自屏幕底边上滑（ease-out）。</summary>
+    public void AnimateIn()
+    {
+        _closing = false;
+        _sw.Restart();
+        Render();
+    }
+
+    /// <summary>退场：淡出 + 下滑，完成后 Hide 并回调（主窗口据此恢复淡入）。</summary>
+    public void AnimateOut(Action done)
+    {
+        _afterClose = done;
+        _closing = true;
+        _sw.Restart();
+        Render();
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Render();
+    }
+
+    private static double EaseOutCubic(double t) => 1 - Math.Pow(1 - t, 3);
+    private static double EaseInCubic(double t) => t * t * t;
 
     public void ApplyState(string title, string sub, bool playing, double progress, string time, string total)
     {
@@ -59,35 +119,99 @@ public sealed class IslandForm : Form
         _progress = Math.Clamp(progress, 0, 1);
         _time = time;
         _total = total;
-        Invalidate();
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        // 窗口本身也做成圆角，否则画出来的圆角会被窗口的直角遮住
-        try
-        {
-            using var path = RoundedTop(new Rectangle(0, 0, Width, Height + 40), 26);
-            Region?.Dispose();
-            Region = new Region(path);
-        }
-        catch { }
+        Render();
     }
 
     private float S => Math.Max(1.0f, Width / 680f);
 
-    protected override void OnPaint(PaintEventArgs e)
+    private void Render()
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-
         var w = ClientSize.Width;
         var h = ClientSize.Height;
-        var s = S;
+        if (w <= 0 || h <= 0 || !IsHandleCreated || !Visible) return;
 
-        using (var path = RoundedTop(new Rectangle(0, 0, w - 1, h + 40), 26))
+        // 动画进度：入场 380ms 淡入+上滑；退场 220ms 淡出+下滑
+        double alpha;
+        if (_closing)
+        {
+            var t = Math.Min(1, _sw.Elapsed.TotalMilliseconds / 220);
+            alpha = 1 - EaseInCubic(t);
+            _slide = (int)(30 * S * EaseInCubic(t));
+            if (t >= 1)
+            {
+                _tick.Stop();
+                Hide();
+                var cb = _afterClose;
+                _afterClose = null;
+                _closing = false;
+                _tick.Start();
+                cb?.Invoke();
+                return;
+            }
+        }
+        else if (_sw.IsRunning && _sw.Elapsed.TotalMilliseconds < 380)
+        {
+            var t = _sw.Elapsed.TotalMilliseconds / 380;
+            var eoc = EaseOutCubic(t);
+            alpha = eoc;
+            _slide = (int)(56 * S * (1 - eoc));
+        }
+        else
+        {
+            alpha = 1;
+            _slide = 0;
+            if (_sw.IsRunning) _sw.Stop();
+        }
+        _fade = alpha;
+
+        if (_surface == null || _surface.Width != w || _surface.Height != h)
+        {
+            _surface?.Dispose();
+            _surface = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        }
+        using (var g = Graphics.FromImage(_surface))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Color.Transparent);
+            PaintContent(g, w, h, S);
+        }
+        Premultiply(_surface);
+        PushLayered();
+    }
+
+    /// <summary>UpdateLayeredWindow 要求预乘 alpha（与 SplashForm 同款）。</summary>
+    private void Premultiply(Bitmap bmp)
+    {
+        var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
+        var data = bmp.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            var stride = data.Stride;
+            var bytes = stride * bmp.Height;
+            if (_scratch == null || _scratch.Length < bytes) _scratch = new byte[bytes];
+            Marshal.Copy(data.Scan0, _scratch, 0, bytes);
+            for (var i = 0; i < bytes; i += 4)
+            {
+                var a = _scratch[i + 3];
+                if (a == 255) continue;
+                if (a == 0) { _scratch[i] = 0; _scratch[i + 1] = 0; _scratch[i + 2] = 0; continue; }
+                _scratch[i] = (byte)(_scratch[i] * a / 255);
+                _scratch[i + 1] = (byte)(_scratch[i + 1] * a / 255);
+                _scratch[i + 2] = (byte)(_scratch[i + 2] * a / 255);
+            }
+            Marshal.Copy(_scratch, 0, data.Scan0, bytes);
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
+
+    private void PaintContent(Graphics g, int w, int h, float s)
+    {
+        // 四角真圆角，抗锯齿由逐像素 alpha 保证
+        using (var path = Rounded(new Rectangle(0, 0, w - 1, h - 1), (int)(26 * s)))
         using (var brush = new LinearGradientBrush(new Rectangle(0, 0, w, h), Color.FromArgb(251, 252, 254), Color.FromArgb(237, 241, 247), 90f))
         {
             g.FillPath(brush, path);
@@ -230,6 +354,31 @@ public sealed class IslandForm : Form
         g.DrawLine(pen, inner.Right, inner.Bottom, inner.Right, inner.Bottom - len);
     }
 
+    /// <summary>把位图以逐像素 alpha 提交到分层窗口；_fade/_slide 驱动淡入淡出与滑动。</summary>
+    private void PushLayered()
+    {
+        if (_surface == null) return;
+        var screenDc = GetDC(IntPtr.Zero);
+        var memDc = CreateCompatibleDC(screenDc);
+        var hBmp = _surface.GetHbitmap(Color.FromArgb(0));
+        var old = SelectObject(memDc, hBmp);
+        try
+        {
+            var dst = new POINT { x = Left, y = Top + _slide };
+            var src = new POINT { x = 0, y = 0 };
+            var size = new SIZE { cx = _surface.Width, cy = _surface.Height };
+            var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = (byte)Math.Round(255 * _fade), AlphaFormat = 1 };
+            UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
+        }
+        finally
+        {
+            SelectObject(memDc, old);
+            DeleteObject(hBmp);
+            DeleteDC(memDc);
+            ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
     // ---- 交互 ----
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -263,22 +412,9 @@ public sealed class IslandForm : Form
         return p;
     }
 
-    private static GraphicsPath RoundedTop(Rectangle r, int radius)
-    {
-        var p = new GraphicsPath();
-        var d = Math.Max(2, radius * 2);
-        p.AddArc(r.X, r.Y, d, d, 180, 90);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddLine(r.Right, r.Y + radius, r.Right, r.Bottom);
-        p.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
-        p.AddLine(r.X, r.Bottom, r.X, r.Y + radius);
-        p.CloseFigure();
-        return p;
-    }
-
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _tick.Stop(); _tick.Dispose(); }
+        if (disposing) { _tick.Stop(); _tick.Dispose(); _surface?.Dispose(); }
         base.Dispose(disposing);
     }
 }
