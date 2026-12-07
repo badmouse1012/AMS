@@ -505,10 +505,11 @@ public sealed class MainForm : Form
             Note("exit-island called from: " + new System.Diagnostics.StackTrace(1, false).GetFrame(0)?.GetMethod()?.Name);
             _islandMode = false;
 
-            // 先恢复主窗口几何（此时仍透明），等岛退场完成再淡入，避免两个窗口同时抢视觉
-            Show();
-            WindowState = FormWindowState.Normal;
-            if (_normalBounds.Width > 0)
+            // 先恢复主窗口几何（此时仍透明），等岛退场完成再淡入，避免两个窗口同时抢视觉。
+            // 注意：WindowState 赋值即使值相同也会发 SW_SHOWNORMAL，触发 WebView2 重建
+            // 渲染表面 → 返回瞬间新旧画面半透明重影。只在确实不同时才赋值。
+            if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+            if (_normalBounds.Width > 0 && Bounds != _normalBounds)
                 SetBounds(_normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height);
 
             void Restore()
@@ -538,7 +539,7 @@ public sealed class MainForm : Form
         _fadeMs = ms;
         _fadeDone = done;
         _fadeSw = System.Diagnostics.Stopwatch.StartNew();
-        _fadePump ??= new FramePump(Handle, WM_FADEFRAME, 144);
+        _fadePump ??= new FramePump(Handle, WM_FADEFRAME, 300);
         _fadePump.Start();
     }
 

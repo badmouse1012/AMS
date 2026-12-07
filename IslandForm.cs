@@ -91,7 +91,7 @@ public sealed class IslandForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        _pump ??= new FramePump(Handle, WM_RENDERFRAME, 144);
+        _pump ??= new FramePump(Handle, WM_RENDERFRAME, 300);
     }
 
     protected override void WndProc(ref Message m)
