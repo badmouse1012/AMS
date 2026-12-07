@@ -6507,8 +6507,19 @@ if (host) {
     try { m = JSON.parse(ev.data); } catch { return; }
     switch (m.cmd) {
       case 'exit-island':
-        // 宿主（独立岛窗口的返回按钮）通知退出：走与页内按钮相同的完整退出流程
-        setPill(false);
+        // 宿主（独立岛窗口的返回按钮）通知退出。
+        // immediate：独立窗口方案下主窗口几何不变，立即清除岛模式，
+        // 不走 setPill 里旧变形设计遗留的 290ms 延迟（否则返回时看到约半秒白窗）
+        if (m.immediate && state.pill) {
+          state.pill = false;
+          el.pillPlayer.classList.remove('show');
+          el.pillPlayer.setAttribute('aria-hidden', 'true');
+          el.widgetToggle.classList.remove('on');
+          document.body.classList.remove('pill-open');
+          document.body.classList.remove('island-mode');
+        } else {
+          setPill(false);
+        }
         break;
 
       case 'settings':
