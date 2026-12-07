@@ -48,11 +48,14 @@ public sealed class IslandForm : Form
 
     private readonly Stopwatch _sw = new();
     private double _fade = 1;
+    private double _scaleX = 1;
     private int _slide;
     private bool _closing;
     private Action? _afterClose;
-    private Bitmap? _surface;
+    private Bitmap? _surface;   // 内容缓存：非预乘，仅状态/尺寸变化时重绘
+    private Bitmap? _frame;     // 每帧合成：内容×动画透明度，预乘后提交
     private byte[]? _scratch;
+    private bool _contentDirty = true;
 
     public event EventHandler? ExpandRequested;
     public event EventHandler? PlayPauseRequested;
@@ -85,10 +88,11 @@ public sealed class IslandForm : Form
         }
     }
 
-    /// <summary>入场：淡入 + 自屏幕底边上滑（ease-out）。</summary>
+    /// <summary>入场：弹簧式展开 + 自屏幕底边上滑 + 淡入。</summary>
     public void AnimateIn()
     {
         _closing = false;
+        _contentDirty = true;
         _sw.Restart();
         Render();
     }
@@ -110,6 +114,11 @@ public sealed class IslandForm : Form
 
     private static double EaseOutCubic(double t) => 1 - Math.Pow(1 - t, 3);
     private static double EaseInCubic(double t) => t * t * t;
+    private static double EaseOutBack(double t)
+    {
+        const double c1 = 1.70158, c3 = c1 + 1;
+        return 1 + c3 * Math.Pow(t - 1, 3) + c1 * Math.Pow(t - 1, 2);
+    }
 
     public void ApplyState(string title, string sub, bool playing, double progress, string time, string total)
     {
@@ -119,7 +128,7 @@ public sealed class IslandForm : Form
         _progress = Math.Clamp(progress, 0, 1);
         _time = time;
         _total = total;
-        Render();
+        _contentDirty = true;
     }
 
     private float S => Math.Max(1.0f, Width / 680f);
@@ -130,13 +139,15 @@ public sealed class IslandForm : Form
         var h = ClientSize.Height;
         if (w <= 0 || h <= 0 || !IsHandleCreated || !Visible) return;
 
-        // 动画进度：入场 380ms 淡入+上滑；退场 220ms 淡出+下滑
+        // 动画进度：入场 480ms 弹簧展开+上滑+淡入；退场 260ms 收缩+下滑+淡出
         double alpha;
         if (_closing)
         {
-            var t = Math.Min(1, _sw.Elapsed.TotalMilliseconds / 220);
-            alpha = 1 - EaseInCubic(t);
-            _slide = (int)(30 * S * EaseInCubic(t));
+            var t = Math.Min(1, _sw.Elapsed.TotalMilliseconds / 260);
+            var eic = EaseInCubic(t);
+            alpha = 1 - eic;
+            _slide = (int)(46 * S * eic);
+            _scaleX = 1 - 0.25 * eic;
             if (t >= 1)
             {
                 _tick.Stop();
@@ -149,62 +160,75 @@ public sealed class IslandForm : Form
                 return;
             }
         }
-        else if (_sw.IsRunning && _sw.Elapsed.TotalMilliseconds < 380)
+        else if (_sw.IsRunning && _sw.Elapsed.TotalMilliseconds < 480)
         {
-            var t = _sw.Elapsed.TotalMilliseconds / 380;
-            var eoc = EaseOutCubic(t);
-            alpha = eoc;
-            _slide = (int)(56 * S * (1 - eoc));
+            var t = _sw.Elapsed.TotalMilliseconds / 480;
+            alpha = Math.Min(1, t * 2.5);
+            _slide = (int)(70 * S * (1 - EaseOutCubic(t)));
+            _scaleX = 0.62 + 0.38 * EaseOutBack(t);
         }
         else
         {
             alpha = 1;
             _slide = 0;
+            _scaleX = 1;
             if (_sw.IsRunning) _sw.Stop();
         }
         _fade = alpha;
+
+        // 静止且内容没变：不提交，省 CPU（动画期间每帧提交）
+        if (!_sw.IsRunning && !_closing && !_contentDirty) return;
 
         if (_surface == null || _surface.Width != w || _surface.Height != h)
         {
             _surface?.Dispose();
             _surface = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            _frame?.Dispose();
+            _frame = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            _contentDirty = true;
         }
-        using (var g = Graphics.FromImage(_surface))
+        if (_contentDirty)
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            g.Clear(Color.Transparent);
-            PaintContent(g, w, h, S);
+            using (var g = Graphics.FromImage(_surface))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                g.Clear(Color.Transparent);
+                PaintContent(g, w, h, S);
+            }
+            _contentDirty = false;
         }
-        Premultiply(_surface);
+        Compose((byte)Math.Round(255 * alpha));
         PushLayered();
     }
 
-    /// <summary>UpdateLayeredWindow 要求预乘 alpha（与 SplashForm 同款）。</summary>
-    private void Premultiply(Bitmap bmp)
+    /// <summary>每帧只做 内容×透明度+预乘 的字节级合成，比整幅 GDI+ 重绘便宜一个数量级。</summary>
+    private void Compose(byte constAlpha)
     {
-        var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
-        var data = bmp.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        if (_surface == null || _frame == null) return;
+        var rect = new Rectangle(0, 0, _surface.Width, _surface.Height);
+        var src = _surface.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var dst = _frame.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         try
         {
-            var stride = data.Stride;
-            var bytes = stride * bmp.Height;
-            if (_scratch == null || _scratch.Length < bytes) _scratch = new byte[bytes];
-            Marshal.Copy(data.Scan0, _scratch, 0, bytes);
+            var stride = src.Stride;
+            var bytes = stride * _surface.Height;
+            if (_scratch == null || _scratch.Length < bytes * 2) _scratch = new byte[bytes * 2];
+            Marshal.Copy(src.Scan0, _scratch, 0, bytes);
             for (var i = 0; i < bytes; i += 4)
             {
-                var a = _scratch[i + 3];
-                if (a == 255) continue;
-                if (a == 0) { _scratch[i] = 0; _scratch[i + 1] = 0; _scratch[i + 2] = 0; continue; }
-                _scratch[i] = (byte)(_scratch[i] * a / 255);
-                _scratch[i + 1] = (byte)(_scratch[i + 1] * a / 255);
-                _scratch[i + 2] = (byte)(_scratch[i + 2] * a / 255);
+                var a = _scratch[i + 3] * constAlpha / 255;
+                _scratch[bytes + i] = (byte)(_scratch[i] * a / 255);
+                _scratch[bytes + i + 1] = (byte)(_scratch[i + 1] * a / 255);
+                _scratch[bytes + i + 2] = (byte)(_scratch[i + 2] * a / 255);
+                _scratch[bytes + i + 3] = (byte)a;
             }
-            Marshal.Copy(_scratch, 0, data.Scan0, bytes);
+            Marshal.Copy(_scratch, bytes, dst.Scan0, bytes);
         }
         finally
         {
-            bmp.UnlockBits(data);
+            _surface.UnlockBits(src);
+            _frame.UnlockBits(dst);
         }
     }
 
@@ -357,17 +381,19 @@ public sealed class IslandForm : Form
     /// <summary>把位图以逐像素 alpha 提交到分层窗口；_fade/_slide 驱动淡入淡出与滑动。</summary>
     private void PushLayered()
     {
-        if (_surface == null) return;
+        if (_frame == null) return;
         var screenDc = GetDC(IntPtr.Zero);
         var memDc = CreateCompatibleDC(screenDc);
-        var hBmp = _surface.GetHbitmap(Color.FromArgb(0));
+        var hBmp = _frame.GetHbitmap(Color.FromArgb(0));
         var old = SelectObject(memDc, hBmp);
         try
         {
-            var dst = new POINT { x = Left, y = Top + _slide };
+            // 水平缩放动画：表面尺寸不变，靠目标矩形缩放（ULW 自动拉伸）
+            var dw = (int)Math.Round(_frame.Width * _scaleX);
+            var dst = new POINT { x = Left + (_frame.Width - dw) / 2, y = Top + _slide };
             var src = new POINT { x = 0, y = 0 };
-            var size = new SIZE { cx = _surface.Width, cy = _surface.Height };
-            var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = (byte)Math.Round(255 * _fade), AlphaFormat = 1 };
+            var size = new SIZE { cx = dw, cy = _frame.Height };
+            var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 }; // 透明度已 bake 进 _frame
             UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
         }
         finally
@@ -385,6 +411,8 @@ public sealed class IslandForm : Form
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
+        // 入场/退场动画期间表面在缩放，按钮命中会错位，忽略点击
+        if (_sw.IsRunning) return;
 
         if (_btnPlay.Contains(e.Location)) { PlayPauseRequested?.Invoke(this, EventArgs.Empty); return; }
         if (_btnPrev.Contains(e.Location)) { PrevRequested?.Invoke(this, EventArgs.Empty); return; }
@@ -414,7 +442,7 @@ public sealed class IslandForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _tick.Stop(); _tick.Dispose(); _surface?.Dispose(); }
+        if (disposing) { _tick.Stop(); _tick.Dispose(); _surface?.Dispose(); _frame?.Dispose(); }
         base.Dispose(disposing);
     }
 }
