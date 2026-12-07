@@ -554,7 +554,9 @@ public sealed class MainForm : Form
         {
             var core = _web.CoreWebView2;
             if (core == null) return;
-            core.PostWebMessageAsJson("{\"cmd\":\"" + cmd + "\"}");
+            // 必须用 AsString：页面处理器是 JSON.parse(ev.data)，
+            // AsJson 送达的是对象，parse 会抛异常被吞 → 消息静默丢失
+            core.PostWebMessageAsString("{\"cmd\":\"" + cmd + "\"}");
         }
         catch { }
     }
