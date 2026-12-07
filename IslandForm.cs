@@ -42,7 +42,8 @@ public sealed class IslandForm : Form
     [StructLayout(LayoutKind.Sequential)] private struct SIZE { public int cx; public int cy; }
     [StructLayout(LayoutKind.Sequential, Pack = 1)] private struct BLENDFUNCTION { public byte BlendOp; public byte BlendFlags; public byte SourceConstantAlpha; public byte AlphaFormat; }
 
-    private readonly System.Windows.Forms.Timer _tick;
+    private const int WM_RENDERFRAME = 0x8002;
+    private FramePump? _pump;
     private string _title = "";
     private string _sub = "";
     private string _time = "00:00";
@@ -83,11 +84,20 @@ public sealed class IslandForm : Form
         AutoScaleMode = AutoScaleMode.None;
         SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
 
-        // 与 SplashForm 同款：计时器直接驱动 Render()，不依赖 WM_PAINT
-        // （本机分层窗口的绘制消息不可靠，靠 OnPaint 驱动会整窗不显示）
-        _tick = new System.Windows.Forms.Timer { Interval = 16 };
-        _tick.Tick += (_, _) => Render();
-        _tick.Start();
+        // 渲染由 FramePump 驱动（WM_RENDERFRAME），不依赖 WM_PAINT / WM_TIMER
+        // （本机分层窗口的绘制消息不可靠；WM_TIMER 会被繁忙队列饿死）
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        _pump ??= new FramePump(Handle, WM_RENDERFRAME, 144);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_RENDERFRAME) { Render(); return; }
+        base.WndProc(ref m);
     }
 
     protected override CreateParams CreateParams
@@ -106,6 +116,7 @@ public sealed class IslandForm : Form
         _closing = false;
         _contentDirty = true;
         _sw.Restart();
+        _pump?.Start();
         Render();
     }
 
@@ -115,6 +126,7 @@ public sealed class IslandForm : Form
         _afterClose = done;
         _closing = true;
         _sw.Restart();
+        _pump?.Start();
         Render();
     }
 
@@ -163,12 +175,11 @@ public sealed class IslandForm : Form
             _slide = (int)(46 * S * eic);
             if (t >= 1)
             {
-                _tick.Stop();
+                _pump?.Stop();
                 Hide();
                 var cb = _afterClose;
                 _afterClose = null;
                 _closing = false;
-                _tick.Start();
                 cb?.Invoke();
                 return;
             }
@@ -183,7 +194,7 @@ public sealed class IslandForm : Form
         {
             alpha = 1;
             _slide = 0;
-            if (_sw.IsRunning) _sw.Stop();
+            if (_sw.IsRunning) { _sw.Stop(); _pump?.Stop(); }
         }
 
         // 静止且内容/位置没变：不提交，省 CPU
@@ -492,7 +503,7 @@ public sealed class IslandForm : Form
     {
         if (disposing)
         {
-            _tick.Stop(); _tick.Dispose();
+            _pump?.Dispose();
             _surface?.Dispose();
             if (_dib != IntPtr.Zero) DeleteObject(_dib);
             if (_memDc != IntPtr.Zero) DeleteDC(_memDc);

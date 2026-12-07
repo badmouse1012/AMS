@@ -27,7 +27,12 @@ public sealed class MainForm : Form
     private Rectangle _normalBounds;
     private bool _islandMode;
     private System.Windows.Forms.Timer? _morphTimer;
-    private System.Windows.Forms.Timer? _fadeTimer;
+    private FramePump? _fadePump;
+    private double _fadeFrom, _fadeTarget;
+    private int _fadeMs;
+    private System.Diagnostics.Stopwatch? _fadeSw;
+    private Action? _fadeDone;
+    private const int WM_FADEFRAME = 0x8003;
     private IslandForm? _island;
     private readonly StringBuilder _log = new();
 
@@ -509,8 +514,9 @@ public sealed class MainForm : Form
             void Restore()
             {
                 // 通知页面退出 island-mode（独立岛窗口的返回按钮不经过页面 setPill，
-                // 不通知的话主内容保持隐藏 → 返回后整页白屏）
-                SendToPage("exit-island");
+                // 不通知的话主内容保持隐藏 → 返回后整页白屏）。
+                // immediate：独立窗口方案下主窗口几何不变，无需旧变形设计的 290ms 等待
+                SendToPageRaw("{\"cmd\":\"exit-island\",\"immediate\":true}");
                 FadeMain(1, 300, null);
                 Activate();
                 Note("exit island mode: main window restored");
@@ -522,29 +528,41 @@ public sealed class MainForm : Form
         catch (Exception ex) { Note("exit island failed: " + ex.Message); }
     }
 
-    /// <summary>主窗口透明度渐变（ease-in-out）。不能改用 Hide()，见 EnterIslandMode 注释。</summary>
+    /// <summary>主窗口透明度渐变（ease-in-out）。不能改用 Hide()，见 EnterIslandMode 注释。
+    /// 用 FramePump 驱动：WM_TIMER 在 WebView2 繁忙队列下会被饿死，掉帧严重。</summary>
     private void FadeMain(double target, int ms, Action? done)
     {
-        _fadeTimer?.Stop();
-        _fadeTimer?.Dispose();
-        var from = Opacity;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        _fadeTimer = new System.Windows.Forms.Timer { Interval = 16 };
-        _fadeTimer.Tick += (_, _) =>
+        _fadePump?.Stop();
+        _fadeFrom = Opacity;
+        _fadeTarget = target;
+        _fadeMs = ms;
+        _fadeDone = done;
+        _fadeSw = System.Diagnostics.Stopwatch.StartNew();
+        _fadePump ??= new FramePump(Handle, WM_FADEFRAME, 144);
+        _fadePump.Start();
+    }
+
+    private void FadeStep()
+    {
+        if (_fadeSw == null) return;
+        var t = Math.Min(1, _fadeSw.Elapsed.TotalMilliseconds / _fadeMs);
+        var e = t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2;
+        Opacity = _fadeFrom + (_fadeTarget - _fadeFrom) * e;
+        if (t >= 1)
         {
-            var t = Math.Min(1, sw.Elapsed.TotalMilliseconds / ms);
-            var e = t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2;
-            Opacity = from + (target - from) * e;
-            if (t >= 1)
-            {
-                _fadeTimer.Stop();
-                _fadeTimer.Dispose();
-                _fadeTimer = null;
-                Opacity = target;
-                done?.Invoke();
-            }
-        };
-        _fadeTimer.Start();
+            _fadePump?.Stop();
+            _fadeSw = null;
+            Opacity = _fadeTarget;
+            var cb = _fadeDone;
+            _fadeDone = null;
+            cb?.Invoke();
+        }
+    }
+
+    /// <summary>给页面发一条原始 JSON 命令（必须 AsString，页面做 JSON.parse）。</summary>
+    private void SendToPageRaw(string json)
+    {
+        try { _web.CoreWebView2?.PostWebMessageAsString(json); } catch { }
     }
 
     /// <summary>给页面发一条命令（岛窗口的按钮用）。</summary>
@@ -1336,6 +1354,8 @@ public sealed class MainForm : Form
     {
         const int WM_NCCALCSIZE = 0x0083;
         const int WM_NULL = 0x0000;
+
+        if (m.Msg == WM_FADEFRAME) { FadeStep(); return; }
 
         if (m.Msg == WM_TASKBARCREATED)
         {
