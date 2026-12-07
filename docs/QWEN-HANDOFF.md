@@ -239,6 +239,14 @@ bar.addEventListener('pointerdown', (e) => {
 
 窗口 resize 会让 WebView2 每帧重建渲染表面（实测**单次 104ms** 卡顿）。这就是为什么灵动岛最终采用**独立窗口**而不是让主窗口变形。
 
+### ⚠️ 8. 本机自绘窗口不能靠 WM_PAINT 驱动（2026-12-07 实测）
+
+这台机器上，分层窗口的 `OnPaint`/WM_PAINT 可能**完全不触发**（计时器 Invalidate 也救不了），
+整窗不显示，主窗口淡出后看起来像「程序崩溃」（进程其实活着）。
+正确模式照抄 `SplashForm`：**计时器 Tick 直接调 Render()** → 画到 32bppArgb 位图 →
+**预乘 alpha** → `UpdateLayeredWindow`。`IslandForm` 已按此重构。
+圆角也别用 `Region`（GDI 硬锯齿、本机裁不干净，圆角外漏直角底色），逐像素 alpha 才是真圆角。
+
 ---
 
 ## 七、当前状态
