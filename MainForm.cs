@@ -27,6 +27,7 @@ public sealed class MainForm : Form
     private Rectangle _normalBounds;
     private bool _islandMode;
     private System.Windows.Forms.Timer? _morphTimer;
+    private System.Windows.Forms.Timer? _fadeTimer;
     private IslandForm? _island;
     private readonly StringBuilder _log = new();
 
@@ -444,8 +445,9 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// 进入灵动岛：窗口尺寸完全不变，只把窗口滑到屏幕下方，
-    /// 让底部露出岛那一条。这样 WebView2 不会 resize，零重排。
+    /// 进入灵动岛：主窗口淡出，岛窗口淡入 + 自底边上滑。
+    /// 主窗口尺寸完全不变、不 Hide()（Hide 会让 WebView2 挂起渲染，恢复白屏几秒），
+    /// 淡出到 0 后保持透明，渲染管线继续运行。
     /// </summary>
     public void EnterIslandMode()
     {
@@ -454,6 +456,7 @@ public sealed class MainForm : Form
         {
             _islandMode = true;
             _normalBounds = Bounds;
+            ShowInTaskbar = false;
 
             if (_island == null)
             {
@@ -480,11 +483,9 @@ public sealed class MainForm : Form
             // Show() 会应用 StartPosition，必须在显示之后再定位一次
             _island.SetBounds(x, y, w, h);
             _island.BringToFront();
+            _island.AnimateIn();
 
-            // 不能 Hide()：窗口隐藏会让 WebView2 挂起，再显示时要几秒重建
-            // 改成完全透明，渲染管线保持运行
-            Opacity = 0.0;
-            ShowInTaskbar = false;
+            FadeMain(0, 240, null);
             Note($"enter island: island window shown at {_island.Bounds}");
         }
         catch (Exception ex) { Note("enter island failed: " + ex.Message); }
@@ -497,19 +498,50 @@ public sealed class MainForm : Form
         {
             Note("exit-island called from: " + new System.Diagnostics.StackTrace(1, false).GetFrame(0)?.GetMethod()?.Name);
             _islandMode = false;
-            _island?.Hide();
 
-            Opacity = 1.0;
+            // 先恢复主窗口几何（此时仍透明），等岛退场完成再淡入，避免两个窗口同时抢视觉
             ShowInTaskbar = true;
             Show();
             WindowState = FormWindowState.Normal;
-            Activate();
             if (_normalBounds.Width > 0)
                 SetBounds(_normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height);
 
-            Note("exit island mode: main window restored");
+            void Restore()
+            {
+                FadeMain(1, 260, null);
+                Activate();
+                Note("exit island mode: main window restored");
+            }
+
+            if (_island != null && _island.Visible) _island.AnimateOut(Restore);
+            else Restore();
         }
         catch (Exception ex) { Note("exit island failed: " + ex.Message); }
+    }
+
+    /// <summary>主窗口透明度渐变（ease-in-out）。不能改用 Hide()，见 EnterIslandMode 注释。</summary>
+    private void FadeMain(double target, int ms, Action? done)
+    {
+        _fadeTimer?.Stop();
+        _fadeTimer?.Dispose();
+        var from = Opacity;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        _fadeTimer = new System.Windows.Forms.Timer { Interval = 16 };
+        _fadeTimer.Tick += (_, _) =>
+        {
+            var t = Math.Min(1, sw.Elapsed.TotalMilliseconds / ms);
+            var e = t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2;
+            Opacity = from + (target - from) * e;
+            if (t >= 1)
+            {
+                _fadeTimer.Stop();
+                _fadeTimer.Dispose();
+                _fadeTimer = null;
+                Opacity = target;
+                done?.Invoke();
+            }
+        };
+        _fadeTimer.Start();
     }
 
     /// <summary>给页面发一条命令（岛窗口的按钮用）。</summary>
