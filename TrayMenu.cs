@@ -446,8 +446,21 @@ internal sealed class TrayMenuRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
     {
+        var g = e.Graphics;
+        var b = e.AffectedBounds;
         using var bg = new SolidBrush(TrayMenuTheme.Surface);
-        e.Graphics.FillRectangle(bg, e.AffectedBounds);
+        g.FillRectangle(bg, b);
+
+        // 头部粉色渐变在这里铺满整个窗口宽度。
+        // 原因：ToolStripDropDown 窗口比内容区左右各宽出约 1~2px（系统边框区），
+        // 只靠 header 控件自己画的话，左侧会露出一条菜单底色（浅粉白）的竖条，
+        // 和粉色头部对比非常明显。这里先铺满，header 控件再在同一位置叠自己的内容。
+        var headH = (int)Math.Round(TrayHeaderControl.LogicalHeight * _scale);
+        if (headH > 0 && b.Width > 0)
+            using (var br = new LinearGradientBrush(
+                       new Rectangle(b.X, b.Y, b.Width, headH),
+                       TrayMenuTheme.HeadTop, TrayMenuTheme.HeadBottom, LinearGradientMode.Vertical))
+                g.FillRectangle(br, b.X, b.Y, b.Width, headH);
     }
 
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
