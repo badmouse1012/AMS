@@ -4098,7 +4098,18 @@ const QUALITY_TIERS = {
 
 function isVip() {
   const p = curPlatObj();
-  return !!(p && p.vipType);
+  return Number(p && p.vipType) > 0;
+}
+
+/**
+ * 会员等级文案。
+ * 网易云新版 vipType 不再是 0/1/2：黑胶 VIP 返回 110，普通 VIP 返回 11（老接口是 2 / 1）。
+ * 判据：> 0 即会员；>= 100 或 === 2 视为黑胶。
+ */
+function vipLabel() {
+  const t = Number(curPlatObj() && curPlatObj().vipType) || 0;
+  if (!t) return '';
+  return (t >= 100 || t === 2) ? '黑胶会员' : 'VIP 会员';
 }
 
 /* 当前实际使用的音质档位 */
@@ -6176,15 +6187,22 @@ function toSongFromNet(t) {
   };
 }
 
-function onUserData(raw) {
+/**
+ * 账号资料回来（扫码登录成功，或启动时用已有会话静默刷新）。
+ * silent = 启动时自动刷新：不弹 toast、不关登录框，只更新 VIP 状态和歌单。
+ * platformId = 静默刷新时指定是哪个平台（否则 loginTarget 默认值会指到第一个平台）。
+ */
+function onUserData(raw, silent = false, platformId = null) {
   let d;
   try { d = JSON.parse(raw); } catch { return; }
   if (!d.ok) {
-    toast('登录失败：' + (d.error || '未知错误'));
+    if (!silent) toast('登录失败：' + (d.error || '未知错误'));
     return;
   }
 
-  const p = PLATFORMS[loginTarget] || curPlatObj();
+  const p = platformId
+    ? (PLATFORMS.find((x) => x.id === platformId) || curPlatObj())
+    : (PLATFORMS[loginTarget] || curPlatObj());
   const name = d.nickname || '网易云用户';
   const s = startSession(p, name);
   p.logged = true;
@@ -6203,16 +6221,20 @@ function onUserData(raw) {
     cover: x.cover || '',
     real: true,
   }));
-  p.realTracks = {};
+  // 静默刷新时保留已加载的真实歌单曲目，否则正在播放的歌单会被清空
+  if (!silent) p.realTracks = {};
   try { localStorage.setItem('ams.pl.' + p.id, JSON.stringify(p.playlists)); } catch { }
 
-  closeLogin();
   renderPlatformList();
   renderAccountCard();
   renderRailPlaylists();
   drawWires(true);
   savePlatformState();
-  toast(`已登录 ${name} · 同步 ${p.playlists.length} 个歌单`);
+  try { paintQuality(); } catch { }
+  if (!silent) {
+    closeLogin();
+    toast(`已登录 ${name} · 同步 ${p.playlists.length} 个歌单`);
+  }
 }
 
 function onTracks(id, raw) {
@@ -6773,8 +6795,9 @@ function paintQuality() {
     : (QUALITY_TIERS[cur] ? QUALITY_TIERS[cur].label : '');
   const hint = $('#setQualityHint');
   if (hint) {
-    hint.textContent = isVip()
-      ? '黑胶会员：可选无损 / Hi-Res（未加密接口可能仍返回 320k）'
+    const vip = vipLabel();
+    hint.textContent = vip
+      ? `${vip}：可选无损 / Hi-Res（未加密接口可能仍返回 320k）`
       : '当前账号不是会员：无损 / Hi-Res 会被服务端降级到 320k';
   }
 
@@ -7098,7 +7121,7 @@ if (host) {
       }
 
       case 'user-data':
-        onUserData(m.data);
+        onUserData(m.data, !!m.silent, m.platform || null);
         break;
 
       case 'pl-tracks':
@@ -7166,6 +7189,18 @@ if (host) {
     }
   });
   host.postMessage(JSON.stringify({ cmd: 'get-settings' }));
+
+  // 已有登录会话时，启动后静默重新拉一次账号资料：
+  // restoreSessions() 只恢复昵称和歌单缓存，不会带 vipType，
+  // 不刷新的话设置里的音质提示会一直显示"当前账号不是会员"。
+  // 只刷新网易云：只有它有真实账号接口；其它平台（QQ 音乐等）的 logged 是本地假会话，
+  // 用 find(p => p.logged) 会先命中它们，把 vipType 写到错的平台上。
+  try {
+    const loggedPlat = PLATFORMS.find((p) => p.logged && p.id === 'netease');
+    if (loggedPlat) {
+      host.postMessage(JSON.stringify({ cmd: 'user-data', silent: true, platform: loggedPlat.id }));
+    }
+  } catch { }
 
   // 告诉宿主当前主题（灵动岛「跟随应用」配色要用）
   try {
@@ -7476,8 +7511,10 @@ window.__amsDebug = {
   get netSong() { return netSong; },
   get focus() { return focus; },
   get netAudio() { return netAudio; },
+  get plat() { return curPlatObj(); },
+  get platforms() { return PLATFORMS; },
   viewSongs, curSong, playOnline, stepTrack, setTrack, togglePlay,
-  requestLyric, lyricAt, paintIsland, saveSettings, mixLabel
+  requestLyric, lyricAt, paintIsland, saveSettings, mixLabel, onUserData, isVip, vipLabel
 };
 
 })();

@@ -1308,22 +1308,30 @@ public sealed class MainForm : Form
                     break;
 
                 case "user-data":
-                    _ = Task.Run(async () =>
                     {
-                        try
+                        // 页面启动时用已有会话静默刷新（带 silent + platform），扫码登录成功时也走这里
+                        var silent = root.TryGetProperty("silent", out var slEl)
+                                     && slEl.ValueKind == System.Text.Json.JsonValueKind.True;
+                        var platform = root.TryGetProperty("platform", out var pfEl)
+                                       && pfEl.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? pfEl.GetString() : null;
+                        _ = Task.Run(async () =>
                         {
-                            Note("user-data begin, hasLogin=" + _netease.HasLogin());
-                            var data = await _netease.UserDataAsync();
-                            Note("user-data result len=" + data.Length + " -> " +
-                                 (data.Length > 160 ? data.Substring(0, 160) : data));
-                            try { _netease.SaveSession(Path.Combine(AppDataDir, "netease.session")); } catch { }
-                            Post(new { cmd = "user-data", data });
-                        }
-                        catch (Exception ex)
-                        {
-                            Post(new { cmd = "user-data", data = "{\"ok\":false,\"error\":\"" + ex.Message + "\"}" });
-                        }
-                    });
+                            try
+                            {
+                                Note("user-data begin, hasLogin=" + _netease.HasLogin() + " silent=" + silent);
+                                var data = await _netease.UserDataAsync();
+                                Note("user-data result len=" + data.Length + " -> " +
+                                     (data.Length > 160 ? data.Substring(0, 160) : data));
+                                try { _netease.SaveSession(Path.Combine(AppDataDir, "netease.session")); } catch { }
+                                Post(new { cmd = "user-data", data, silent, platform });
+                            }
+                            catch (Exception ex)
+                            {
+                                Post(new { cmd = "user-data", data = "{\"ok\":false,\"error\":\"" + ex.Message + "\"}", silent, platform });
+                            }
+                        });
+                    }
                     break;
 
                 case "pl-tracks":
