@@ -31,6 +31,22 @@ public sealed class MainForm : Form
     private Action? _fadeDone;
     private const int WM_FADEFRAME = 0x8003;
     private IslandForm? _island;
+    private IslandConfig _islandCfg = new();
+    private string _appTheme = "light";          // 页面当前主题：light | dark | pink（由 app-theme 命令更新）
+    private System.Windows.Forms.Timer? _fullscreenTimer;
+    private bool _islandHiddenByFullscreen;
+
+    /// <summary>灵动岛外观与行为设置（settings.json 的 island 段）。</summary>
+    private sealed class IslandConfig
+    {
+        public string Theme = "auto";          // auto | black | white | pink
+        public string Position = "top";        // top | bottom | topLeft | topRight
+        public string Size = "medium";         // small | medium | large
+        public bool HoverExpand = true;
+        public bool ClickExpand = true;
+        public int IdleSeconds = 5;
+        public bool HideOnFullscreen = false;
+    }
     private readonly StringBuilder _log = new();
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
@@ -408,7 +424,7 @@ public sealed class MainForm : Form
     /// 主窗口尺寸完全不变、不 Hide()（Hide 会让 WebView2 挂起渲染，恢复白屏几秒），
     /// 淡出到 0 后保持透明，渲染管线继续运行。
     /// </summary>
-    public void EnterIslandMode()
+    public void EnterIslandMode(int cssW = 680, int cssH = 150)
     {
         if (_islandMode) return;
         try
@@ -425,30 +441,126 @@ public sealed class MainForm : Form
                 _island.PlayPauseRequested += (_, _) => SendToPage("pill-play");
                 _island.PrevRequested += (_, _) => SendToPage("pill-prev");
                 _island.NextRequested += (_, _) => SendToPage("pill-next");
+                _island.SeekRequested += p =>
+                    SendToPageRaw("{\"cmd\":\"pill-seek\",\"p\":" + p.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "}");
             }
 
+            // 岛窗口自己取 DPI 不可靠（Show 之前 GetDpiForWindow 返回 96），用主窗口的
             var dpi = GetDpiForWindow(Handle);
             if (dpi == 0) dpi = (uint)DeviceDpi;
-            var scale = dpi / 96.0;
-            var wa = Screen.FromHandle(Handle).WorkingArea;
+            _island.SetDpi(dpi);
 
-            var w = (int)Math.Round(680 * scale);
-            var h = (int)Math.Round(150 * scale);
-            var x = wa.X + (wa.Width - w) / 2;
-            var y = wa.Bottom - h;
+            // 尺寸 / 位置 / 配色 / 交互全部由 IslandForm 自己按设置算，宿主不再手动摆 Bounds
+            ApplyIslandConfig();
 
-            _island.Bounds = new Rectangle(x, y, w, h);
             _island.TopMost = true;
             _island.Show();
-            // Show() 会应用 StartPosition，必须在显示之后再定位一次
-            _island.SetBounds(x, y, w, h);
+            _island.Place();          // Show() 会应用 StartPosition，显示之后必须再定位一次
             _island.BringToFront();
             _island.AnimateIn();
 
+            StartFullscreenWatch();
             FadeMain(0, 280, null);
-            Note($"enter island: island window shown at {_island.Bounds}");
+            Note($"enter island: {_island.Bounds} pos={_islandCfg.Position} theme={_islandCfg.Theme}");
         }
         catch (Exception ex) { Note("enter island failed: " + ex.Message); }
+    }
+
+    // ---------------- 灵动岛设置 ----------------
+
+    private IslandConfig ReadIslandConfig()
+    {
+        var cfg = new IslandConfig();
+        try
+        {
+            if (!File.Exists(SettingsPath)) return cfg;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(SettingsPath));
+            if (!doc.RootElement.TryGetProperty("island", out var isl)) return cfg;
+
+            if (isl.TryGetProperty("theme", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String)
+                cfg.Theme = v.GetString() ?? cfg.Theme;
+            if (isl.TryGetProperty("position", out v) && v.ValueKind == System.Text.Json.JsonValueKind.String)
+                cfg.Position = v.GetString() ?? cfg.Position;
+            if (isl.TryGetProperty("size", out v) && v.ValueKind == System.Text.Json.JsonValueKind.String)
+                cfg.Size = v.GetString() ?? cfg.Size;
+            if (isl.TryGetProperty("hoverExpand", out v) && (v.ValueKind == System.Text.Json.JsonValueKind.True || v.ValueKind == System.Text.Json.JsonValueKind.False))
+                cfg.HoverExpand = v.GetBoolean();
+            if (isl.TryGetProperty("clickExpand", out v) && (v.ValueKind == System.Text.Json.JsonValueKind.True || v.ValueKind == System.Text.Json.JsonValueKind.False))
+                cfg.ClickExpand = v.GetBoolean();
+            if (isl.TryGetProperty("idleSeconds", out v) && v.ValueKind == System.Text.Json.JsonValueKind.Number)
+                cfg.IdleSeconds = (int)Math.Clamp(v.GetDouble(), 0, 600);
+            if (isl.TryGetProperty("hideOnFullscreen", out v) && (v.ValueKind == System.Text.Json.JsonValueKind.True || v.ValueKind == System.Text.Json.JsonValueKind.False))
+                cfg.HideOnFullscreen = v.GetBoolean();
+        }
+        catch { }
+        return cfg;
+    }
+
+    /// <summary>auto 配色跟随应用本体主题：浅色 → 白，深色 → 黑，粉色 → 粉。</summary>
+    private static string MapAppTheme(string app) => app switch
+    {
+        "dark" => "black",
+        "pink" => "pink",
+        _ => "white"
+    };
+
+    private void ApplyIslandConfig()
+    {
+        _islandCfg = ReadIslandConfig();
+        var theme = _islandCfg.Theme == "auto" ? MapAppTheme(_appTheme) : _islandCfg.Theme;
+        _island?.Configure(_islandCfg.Position, _islandCfg.Size, theme,
+                           _islandCfg.HoverExpand, _islandCfg.ClickExpand, _islandCfg.IdleSeconds);
+    }
+
+    // ---------------- 全屏检测（设置里可关，默认不隐藏） ----------------
+
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    private bool IsForegroundFullscreen()
+    {
+        try
+        {
+            var fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg == Handle) return false;
+            if (!GetWindowRect(fg, out var r)) return false;
+            var wa = Screen.FromHandle(fg).Bounds;
+            // 铺满整块屏幕（不是工作区）就当作全屏
+            return r.Left <= wa.Left && r.Top <= wa.Top
+                && r.Right >= wa.Right && r.Bottom >= wa.Bottom;
+        }
+        catch { return false; }
+    }
+
+    private void StartFullscreenWatch()
+    {
+        _fullscreenTimer ??= new System.Windows.Forms.Timer { Interval = 1000 };
+        _fullscreenTimer.Tick -= OnFullscreenTick;
+        _fullscreenTimer.Tick += OnFullscreenTick;
+        _fullscreenTimer.Start();
+    }
+
+    private void StopFullscreenWatch()
+    {
+        _fullscreenTimer?.Stop();
+        _islandHiddenByFullscreen = false;
+    }
+
+    private void OnFullscreenTick(object? sender, EventArgs e)
+    {
+        if (!_islandMode || _island == null) return;
+        var shouldHide = _islandCfg.HideOnFullscreen && IsForegroundFullscreen();
+        if (shouldHide == _islandHiddenByFullscreen) return;
+        _islandHiddenByFullscreen = shouldHide;
+        try
+        {
+            if (shouldHide) _island.Hide();
+            else { _island.Show(); _island.Place(); _island.BringToFront(); }
+        }
+        catch { }
     }
 
     public void ExitIslandMode()
@@ -479,6 +591,8 @@ public sealed class MainForm : Form
 
             if (_island != null && _island.Visible) _island.AnimateOut(Restore);
             else Restore();
+
+            StopFullscreenWatch();
         }
         catch (Exception ex) { Note("exit island failed: " + ex.Message); }
     }
@@ -892,6 +1006,8 @@ public sealed class MainForm : Form
                         }
                         catch { }
                         Post(new { cmd = "settings-saved" });
+                        // 设置可能改了灵动岛外观 / 位置：立即重新应用
+                        ApplyIslandConfig();
                     }
                     break;
 
@@ -974,14 +1090,58 @@ public sealed class MainForm : Form
                         var pg = root.TryGetProperty("progress", out var gv) && gv.ValueKind == System.Text.Json.JsonValueKind.Number ? gv.GetDouble() : 0;
                         var tm = root.TryGetProperty("time", out var mv) ? mv.GetString() : "00:00";
                         var tt = root.TryGetProperty("total", out var ov) ? ov.GetString() : "--:--";
-                        _island?.ApplyState(t ?? "", sb ?? "", pl, pg, tm ?? "00:00", tt ?? "--:--");
+                        // 展开态额外内容：当前歌词、专注计时、环境混音
+                        var lyric = root.TryGetProperty("lyric", out var lyEl) ? lyEl.GetString() : "";
+                        var focusText = root.TryGetProperty("focusText", out var fEl) ? fEl.GetString() : "";
+                        var focusRunning = root.TryGetProperty("focusRunning", out var frEl)
+                                           && frEl.ValueKind == System.Text.Json.JsonValueKind.True;
+                        var mixText = root.TryGetProperty("mixText", out var mxEl) ? mxEl.GetString() : "";
+                        _island?.ApplyState(t ?? "", sb ?? "", pl, pg, tm ?? "00:00", tt ?? "--:--",
+                                            lyric ?? "", focusText ?? "", focusRunning, mixText ?? "");
                         // 托盘菜单头部也用同一份状态（页面无条件每 600ms 推送，不限于岛模式）
                         _trayMenu?.SetState(t ?? "", sb ?? "", pl, pg, tm ?? "00:00", tt ?? "--:--");
                     }
                     break;
 
+                case "app-theme":
+                    {
+                        // 页面主题切换：灵动岛 auto 配色要跟着变
+                        var next = root.TryGetProperty("theme", out var thEl) ? thEl.GetString() : null;
+                        if (!string.IsNullOrEmpty(next) && next != _appTheme)
+                        {
+                            _appTheme = next;
+                            if (_islandMode) ApplyIslandConfig();
+                            Note("app theme -> " + next);
+                        }
+                    }
+                    break;
+
+                case "song-lyric":
+                    {
+                        var songId = root.TryGetProperty("id", out var sidEl) ? sidEl.GetString() : null;
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var lrc = await _netease.LyricAsync(songId ?? "");
+                                Post(new { cmd = "song-lyric", id = songId, lrc });
+                            }
+                            catch (Exception ex)
+                            {
+                                Post(new { cmd = "song-lyric", id = songId, lrc = "", error = ex.Message });
+                            }
+                        });
+                    }
+                    break;
+
                 case "enter-island":
-                    EnterIslandMode();
+                    {
+                        var iw = root.TryGetProperty("w", out var iwEl) && iwEl.ValueKind == System.Text.Json.JsonValueKind.Number
+                            ? iwEl.GetInt32() : 680;
+                        var ih = root.TryGetProperty("h", out var ihEl) && ihEl.ValueKind == System.Text.Json.JsonValueKind.Number
+                            ? ihEl.GetInt32() : 150;
+                        EnterIslandMode(iw, ih);
+                    }
                     break;
 
                 case "exit-island":

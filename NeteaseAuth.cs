@@ -147,6 +147,37 @@ public sealed class NeteaseAuth : IDisposable
                "],\"collected\":[" + string.Join(",", collected) + "]}";
     }
 
+    // ================= 歌词 =================
+
+    /// <summary>
+    /// 取歌词（LRC 原文，形如 "[00:12.34]歌词"）。无歌词 / 拿不到时返回空串。
+    /// 接口：/api/song/lyric，lv=1 取原文，tv=-1 不要翻译。
+    /// </summary>
+    public async Task<string> LyricAsync(string songId)
+    {
+        if (string.IsNullOrWhiteSpace(songId)) return "";
+        try
+        {
+            var json = await _http.GetStringAsync(
+                "https://music.163.com/api/song/lyric?id=" + Uri.EscapeDataString(songId) + "&lv=1&kv=1&tv=-1");
+            using var doc = JsonDocument.Parse(json, JsonOpts);
+            if (doc.RootElement.TryGetProperty("lrc", out var lrc) &&
+                lrc.TryGetProperty("lyric", out var ly) &&
+                ly.ValueKind == JsonValueKind.String)
+            {
+                var text = ly.GetString() ?? "";
+                Log($"lyric id={songId} len={text.Length}");
+                return text;
+            }
+            Log($"lyric id={songId} empty");
+        }
+        catch (Exception ex)
+        {
+            Log("lyric failed id=" + songId + " " + ex.Message);
+        }
+        return "";
+    }
+
     // ================= 歌单曲目 =================
 
     /// <summary>

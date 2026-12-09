@@ -2672,6 +2672,10 @@ html[data-theme="dark"] .settings-scrim{ background:rgba(3,7,13,.55); }
   opacity:0;
   overflow:hidden;
   will-change:transform;
+  /* 设置项会越来越多，限高后让内容区自己滚 */
+  max-height:calc(100vh - 150px);
+  display:flex;
+  flex-direction:column;
 }
 html[data-theme="dark"] .settings-panel{
   background:linear-gradient(168deg, rgba(32,44,60,.99), rgba(17,25,36,.97));
@@ -2697,7 +2701,25 @@ html[data-theme="dark"] .settings-panel{
 .set-close svg{ width:13px; height:13px; }
 .set-close:hover{ background:var(--hover); color:var(--ink-1); transform:rotate(90deg); }
 
-.set-body{ display:flex; flex-direction:column; gap:12px; }
+.set-body{
+  display:flex; flex-direction:column; gap:12px;
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  padding-right:5px;
+  scrollbar-width:thin;
+  scrollbar-color:color-mix(in oklab, var(--ink-1) 22%, transparent) transparent;
+}
+.set-body::-webkit-scrollbar{ width:6px; }
+.set-body::-webkit-scrollbar-track{ background:transparent; }
+.set-body::-webkit-scrollbar-thumb{
+  background:color-mix(in oklab, var(--ink-1) 20%, transparent);
+  border-radius:3px;
+}
+.set-body::-webkit-scrollbar-thumb:hover{
+  background:color-mix(in oklab, var(--ink-1) 34%, transparent);
+}
 
 .set-block{
   padding:12px 13px;
@@ -2805,6 +2827,141 @@ html[data-theme="dark"] .set-mini{ background:rgba(255,255,255,.08); }
   color:var(--ink-4);
   letter-spacing:.02em;
 }
+
+/* ---- 设置标签页 ---- */
+.set-tabs{
+  display:flex; gap:8px;
+  padding:0 18px 12px;
+}
+.set-tab{
+  font:inherit; font-size:12px;
+  padding:7px 16px;
+  border-radius:14px;
+  border:1px solid var(--line-strong);
+  background:var(--panel-bg-2);
+  color:var(--ink-2);
+  cursor:pointer;
+  transition:all .2s var(--ease);
+}
+.set-tab:hover{ color:var(--ink-1); background:var(--hover); }
+.set-tab.on{
+  color:#fff;
+  background:var(--accent);
+  border-color:transparent;
+  box-shadow:0 8px 18px -10px var(--accent);
+}
+.set-pane[hidden]{ display:none; }
+
+/* ---- 灵动岛设置 ---- */
+.island-themes,
+.island-positions{
+  display:grid; gap:6px;
+}
+.island-themes{ grid-template-columns:repeat(4,1fr); }
+.island-positions{ grid-template-columns:repeat(4,1fr); }
+
+.is-theme,
+.is-pos{
+  display:flex; flex-direction:column; align-items:center; gap:6px;
+  padding:8px 6px 7px;
+  border-radius:10px;
+  border:1px solid var(--line-strong);
+  background:var(--panel-bg-2);
+  color:var(--ink-2);
+  font:inherit; font-size:10.5px;
+  cursor:pointer;
+  transition:all .2s var(--ease);
+}
+.is-theme:hover,
+.is-pos:hover{ background:var(--hover); color:var(--ink-1); transform:translateY(-1px); }
+.is-theme.on,
+.is-pos.on{
+  border-color:var(--accent);
+  box-shadow:0 0 0 1px var(--accent) inset, 0 8px 18px -12px var(--accent);
+  color:var(--ink-1);
+}
+.is-theme b,
+.is-pos b{ font-weight:600; }
+
+/* 配色卡里的迷你岛 */
+.is-swatch{
+  position:relative;
+  width:100%; height:22px;
+  border-radius:11px;
+  border:1px solid var(--line);
+  overflow:hidden;
+}
+.is-swatch::before{ /* 封面点 */
+  content:''; position:absolute; left:8px; top:50%;
+  width:10px; height:10px; margin-top:-5px;
+  border-radius:50%;
+  background:linear-gradient(135deg,#ff96b2,#ffc6d6);
+}
+.is-swatch::after{ /* 波形 */
+  content:''; position:absolute; right:9px; top:50%;
+  width:22px; height:10px; margin-top:-5px;
+  background:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 6px);
+  opacity:.9;
+}
+.is-swatch.black{ background:#0c0c10; color:#ff8cac; }
+.is-swatch.white{ background:#fff6f9; color:#ff6b9a; }
+.is-swatch.pink{ background:#ffcede; color:#ff5484; }
+.is-swatch.auto{
+  background:linear-gradient(90deg,#0c0c10 0 33%,#fff6f9 33% 66%,#ffcede 66% 100%);
+  color:#ff8cac;
+}
+
+/* 位置卡里的屏幕缩略图 */
+.is-screen{
+  position:relative;
+  width:100%; height:46px;
+  border-radius:6px;
+  background:#1a1c24;
+  overflow:hidden;
+}
+.is-screen i{
+  position:absolute;
+  width:34px; height:9px; margin:-4.5px 0 0 -17px;
+  border-radius:5px;
+  background:#0c0c10;
+  border:1px solid #ff8cac;
+}
+
+/* 预览 */
+.island-preview{
+  height:66px;
+  border-radius:12px;
+  background:color-mix(in oklab, var(--ink-1) 6%, transparent);
+  border:1px solid var(--line);
+  display:flex; align-items:center; justify-content:center;
+}
+.is-pv-pill{
+  display:flex; align-items:center; gap:10px;
+  width:min(280px, 86%);
+  height:40px; padding:0 12px 0 6px;
+  border-radius:20px;
+  background:#0c0c10;
+  border:1px solid #2e2e36;
+  color:#fff;
+  transition:background .25s var(--ease), color .25s var(--ease), border-color .25s var(--ease);
+}
+.is-pv-cover{
+  width:28px; height:28px; border-radius:14px; flex:none;
+  background:linear-gradient(135deg,#ff96b2,#ffc6d6);
+}
+.is-pv-text{ flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.25; }
+.is-pv-text b{ font-size:11.5px; font-weight:600; }
+.is-pv-text small{ font-size:9.5px; opacity:.6; }
+.is-pv-wave{ display:flex; align-items:center; gap:2.5px; height:16px; }
+.is-pv-wave i{ width:3px; border-radius:2px; background:#ff8cac; height:6px; }
+.is-pv-wave i:nth-child(2){ height:13px; }
+.is-pv-wave i:nth-child(3){ height:8px; }
+.is-pv-wave i:nth-child(4){ height:15px; }
+.is-pv-wave i:nth-child(5){ height:5px; }
+.island-preview[data-theme="white"] .is-pv-pill{ background:#fff6f9; color:#3a2a32; border-color:#fff; }
+.island-preview[data-theme="white"] .is-pv-wave i{ background:#ff6b9a; }
+.island-preview[data-theme="pink"] .is-pv-pill{ background:#ffcede; color:#68243e; border-color:#ffecf2; }
+.island-preview[data-theme="pink"] .is-pv-wave i{ background:#ff5484; }
 
 .set-row{
   display:flex; align-items:center; gap:12px;
@@ -3369,7 +3526,13 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
         </button>
       </header>
 
-      <div class="set-body">
+      <nav class="set-tabs" id="setTabs" role="tablist">
+        <button type="button" class="set-tab on" data-pane="pref" role="tab">偏好</button>
+        <button type="button" class="set-tab" data-pane="island" role="tab">灵动岛</button>
+        <button type="button" class="set-tab" data-pane="about" role="tab">关于</button>
+      </nav>
+
+      <div class="set-body set-pane" id="panePref">
         <div class="set-block">
           <div class="set-block-head">
             <span>下载目录</span>
@@ -3457,10 +3620,146 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
             </label>
           </div>
         </div>
+      </div>
 
+      <!-- ================= 灵动岛（独立标签页） ================= -->
+      <div class="set-body set-pane" id="paneIsland" hidden>
+        <div class="set-block">
+          <div class="set-block-head">
+            <span>配色</span>
+            <em id="setIslandThemeNow">跟随应用</em>
+          </div>
+          <div class="island-themes" id="setIslandTheme">
+            <button type="button" class="is-theme" data-theme="auto">
+              <span class="is-swatch auto"></span>
+              <b>跟随应用</b>
+            </button>
+            <button type="button" class="is-theme" data-theme="black">
+              <span class="is-swatch black"></span>
+              <b>曜石黑</b>
+            </button>
+            <button type="button" class="is-theme" data-theme="white">
+              <span class="is-swatch white"></span>
+              <b>樱花白</b>
+            </button>
+            <button type="button" class="is-theme" data-theme="pink">
+              <span class="is-swatch pink"></span>
+              <b>樱花粉</b>
+            </button>
+          </div>
+          <p class="set-hint">跟随应用：浅色主题用白，深色主题用黑，粉色主题用粉</p>
+        </div>
+
+        <div class="set-block">
+          <div class="set-block-head">
+            <span>位置</span>
+            <em id="setIslandPosNow">顶部居中</em>
+          </div>
+          <div class="island-positions" id="setIslandPos">
+            <button type="button" class="is-pos" data-pos="top">
+              <span class="is-screen"><i style="left:50%;top:18%"></i></span>
+              <b>顶部居中</b>
+            </button>
+            <button type="button" class="is-pos" data-pos="bottom">
+              <span class="is-screen"><i style="left:50%;top:84%"></i></span>
+              <b>底部居中</b>
+            </button>
+            <button type="button" class="is-pos" data-pos="topLeft">
+              <span class="is-screen"><i style="left:30%;top:18%"></i></span>
+              <b>左上</b>
+            </button>
+            <button type="button" class="is-pos" data-pos="topRight">
+              <span class="is-screen"><i style="left:70%;top:18%"></i></span>
+              <b>右上</b>
+            </button>
+          </div>
+        </div>
+
+        <div class="set-block">
+          <div class="set-block-head"><span>展开方式</span></div>
+          <div class="set-row">
+            <div class="set-row-text">
+              <b>点击展开</b>
+              <small>点一下胶囊展开，再点一下收起</small>
+            </div>
+            <label class="set-switch">
+              <input type="checkbox" id="setIslandClick">
+              <span class="sw-track"></span>
+            </label>
+          </div>
+          <div class="set-row">
+            <div class="set-row-text">
+              <b>悬停展开</b>
+              <small>鼠标停在岛上 0.3 秒后自动展开，移开收起</small>
+            </div>
+            <label class="set-switch">
+              <input type="checkbox" id="setIslandHover">
+              <span class="sw-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="set-block">
+          <div class="set-block-head">
+            <span>闲置后收起</span>
+            <em id="setIslandIdleNow">5 秒</em>
+          </div>
+          <div class="set-quality" id="setIslandIdle">
+            <button type="button" class="q-btn" data-idle="3">3 秒</button>
+            <button type="button" class="q-btn" data-idle="5">5 秒</button>
+            <button type="button" class="q-btn" data-idle="10">10 秒</button>
+            <button type="button" class="q-btn" data-idle="30">30 秒</button>
+            <button type="button" class="q-btn" data-idle="0">不收起</button>
+          </div>
+          <p class="set-hint">没有鼠标活动时缩成极简胶囊</p>
+        </div>
+
+        <div class="set-block">
+          <div class="set-block-head">
+            <span>大小</span>
+            <em id="setIslandSizeNow">中</em>
+          </div>
+          <div class="set-quality" id="setIslandSize">
+            <button type="button" class="q-btn" data-is="small">小</button>
+            <button type="button" class="q-btn" data-is="medium">中</button>
+            <button type="button" class="q-btn" data-is="large">大</button>
+          </div>
+        </div>
+
+        <div class="set-block">
+          <div class="set-row">
+            <div class="set-row-text">
+              <b>全屏应用时隐藏</b>
+              <small>游戏 / 全屏视频播放时自动收起灵动岛</small>
+            </div>
+            <label class="set-switch">
+              <input type="checkbox" id="setIslandFullscreen">
+              <span class="sw-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="set-block">
+          <div class="set-block-head"><span>预览</span><em>立即生效</em></div>
+          <div class="island-preview" id="islandPreview">
+            <span class="is-pv-pill">
+              <i class="is-pv-cover"></i>
+              <span class="is-pv-text"><b>潮汐信号</b><small>Kazuo · Monochrome</small></span>
+              <span class="is-pv-wave"><i></i><i></i><i></i><i></i><i></i></span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= 关于 ================= -->
+      <div class="set-body set-pane" id="paneAbout" hidden>
         <div class="set-block">
           <div class="set-block-head"><span>当前版本</span><em>0.1.0</em></div>
           <p class="set-hint">AMS — Ambient Music Studio · 本地 Cookie 登录，7 天自动退出</p>
+        </div>
+        <div class="set-block">
+          <div class="set-block-head"><span>灵动岛</span><em>三态</em></div>
+          <p class="set-hint">极简（闲置）/ 紧凑（播放中）/ 展开（点击或悬停）——同一个窗口连续变形，弹簧过渡。拖动胶囊可移动位置，双击或点房子图标回到主界面。</p>
         </div>
       </div>
     </section>
@@ -3768,10 +4067,26 @@ const settings = {
   localFiles: [],
   quality: 'auto',     // auto | standard | higher | exhigh | lossless | hires
   autoCleanCache: false, // 解密缓存：关掉时保留，开启后每次播放结束清理
-  noticeUrl: ''          // 公告 JSON 地址，空则用内置
+  noticeUrl: '',         // 公告 JSON 地址，空则用内置
+  islandSize: 'medium',   // 灵动岛大小：small | medium | large
+  island: {
+    theme: 'auto',          // auto（跟随应用主题）| black | white | pink
+    position: 'top',        // top | bottom | topLeft | topRight
+    hoverExpand: true,      // 鼠标停在岛上 0.3s 后展开
+    clickExpand: true,      // 点击展开 / 收起
+    idleSeconds: 5,         // 闲置多少秒后缩成极简；0 = 不收起
+    hideOnFullscreen: false // 全屏应用时隐藏
+  }
 };
 
 /* 音质档位：auto 会根据账号 VIP 自动挑（VIP 走 hires，否则 320k） */
+// 灵动岛尺寸（CSS px）
+const ISLAND_SIZES = {
+  small:  { w: 560, h: 124, label: '小' },
+  medium: { w: 680, h: 150, label: '中' },
+  large:  { w: 820, h: 182, label: '大' }
+};
+
 const QUALITY_TIERS = {
   auto:     { label: '自动',      br: 320000, level: 'exhigh',   vip: false },
   standard: { label: '标准',      br: 128000, level: 'standard', vip: false },
@@ -4452,6 +4767,24 @@ function togglePlay(force) {
   else Pad.stop();
 }
 
+/**
+ * 上/下一首。
+ * 在线歌单里必须走 playOnline：setTrack() 会 stopNet() 并退回本地合成音，
+ * 在网易云歌单里切歌会变成"假音频"。本地列表没有 netId，仍然走 setTrack。
+ */
+function stepTrack(dir) {
+  const list = (typeof viewSongs === 'function' ? viewSongs() : []).filter((x) => x && x.netId);
+  if (state.mode === 'net' && list.length && typeof netSong !== 'undefined' && netSong) {
+    const idx = list.findIndex((x) => x.netId === netSong.netId);
+    if (idx >= 0) {
+      const n = list.length;
+      playOnline(list[((idx + dir) % n + n) % n]);
+      return;
+    }
+  }
+  setTrack(state.i + dir, { autoplay: true });
+}
+
 function seek(p) {
   state.t = clamp(p, 0, 0.999) * curSong().dur;
 }
@@ -4466,6 +4799,12 @@ function setTheme(next) {
   void w.offsetWidth;
   w.classList.add('run');
   el.themeSwitch.setAttribute('aria-pressed', next === 'dark');
+  // 灵动岛「跟随应用」配色要跟着变
+  try {
+    const hv = (window.chrome && window.chrome.webview) ? window.chrome.webview : null;
+    if (hv) hv.postMessage(JSON.stringify({ cmd: 'app-theme', theme: next }));
+  } catch { }
+  try { paintIsland(); } catch { }
 }
 
 /* ==================================================================
@@ -4531,8 +4870,8 @@ el.songList.addEventListener('pointermove', (e) => {
 
 /* ---- transport ---- */
 el.playBtn.addEventListener('click', () => togglePlay());
-el.prevBtn.addEventListener('click', () => { setTrack(state.i - 1, { autoplay: true }); });
-el.nextBtn.addEventListener('click', () => { setTrack(state.i + 1, { autoplay: true }); });
+el.prevBtn.addEventListener('click', () => { stepTrack(-1); });
+el.nextBtn.addEventListener('click', () => { stepTrack(1); });
 el.pillPlay.addEventListener('click', () => togglePlay());
 
 el.likeBtn.addEventListener('click', () => {
@@ -4710,7 +5049,8 @@ function setPill(on, opts = {}) {
     // 进入：先切到岛模式，再让窗口缩小
     document.body.classList.add('island-mode');
     try {
-      if (host) host.postMessage(JSON.stringify({ cmd: 'enter-island' }));
+      const isz = ISLAND_SIZES[settings.islandSize] || ISLAND_SIZES.medium;
+      if (host) host.postMessage(JSON.stringify({ cmd: 'enter-island', w: isz.w, h: isz.h }));
     } catch { }
     setTimeout(() => { try { pillWave.resize(); } catch { } }, 280);
     animateIslandIn();
@@ -4815,11 +5155,63 @@ function paintPillProgress() {
 }
 setInterval(paintPillProgress, 500);
 
+/* ==================================================================
+   歌词（在线曲目走网易云 /api/song/lyric，宿主代理请求）
+   ================================================================== */
+const lyrics = { id: null, lines: [] };
+
+function parseLrc(raw) {
+  const out = [];
+  if (!raw) return out;
+  String(raw).split(/\r?\n/).forEach((line) => {
+    const m = line.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+    if (!m) return;
+    const t = Number(m[1]) * 60 + Number(m[2]);
+    const text = (m[3] || '').trim();
+    if (text) out.push({ t, text });
+  });
+  out.sort((a, b) => a.t - b.t);
+  return out;
+}
+
+/** 切歌时请求歌词；本地曲目没有歌词源，直接清空。 */
+function requestLyric(song) {
+  const id = song && song.netId ? String(song.netId) : null;
+  if (lyrics.id === id) return;
+  lyrics.id = id;
+  lyrics.lines = [];
+  if (!id || !host) return;
+  try { host.postMessage(JSON.stringify({ cmd: 'song-lyric', id })); } catch { }
+}
+
+/** 取当前时间对应的歌词行（没有歌词返回空串）。 */
+function lyricAt(sec) {
+  if (!lyrics.lines.length) return '';
+  let cur = '';
+  for (const l of lyrics.lines) {
+    if (l.t <= sec) cur = l.text;
+    else break;
+  }
+  return cur;
+}
+
+/** 环境混音徽标：只取第一个开着的音轨，文字太长岛上放不下。 */
+function mixLabel() {
+  const names = ['雨', '风', '火'];
+  const mix = state.mix || [];
+  for (let i = 0; i < mix.length; i++) {
+    if (mix[i] > 0) return `${names[i]} ${Math.round(mix[i])}%`;
+  }
+  return '';
+}
+
 // 把播放状态同步给宿主，供独立岛窗口绘制
 setInterval(() => {
   try {
     if (!host) return;
-    const song = curSong();
+    // 在线播放时 curSong() 仍是平台歌曲表里的项（标题 / 歌手都是本地那份），
+    // 必须优先用 netSong，否则岛和托盘菜单会显示错的歌名
+    const song = (state.mode === 'net' && typeof netSong !== 'undefined' && netSong) ? netSong : curSong();
     let cur = 0, dur = 0;
     if (state.mode === 'net' && typeof netAudio !== 'undefined' && netAudio) {
       cur = netAudio.currentTime || 0;
@@ -4828,6 +5220,8 @@ setInterval(() => {
       cur = state.t || 0;
       dur = song?.dur || 0;
     }
+    // song 已经是 netSong（在线）或平台表项（本地），直接拿来请求歌词
+    requestLyric(song);
     host.postMessage(JSON.stringify({
       cmd: 'island-state',
       title: song?.title || '未播放',
@@ -4835,7 +5229,12 @@ setInterval(() => {
       playing: !!state.playing,
       progress: dur > 0 ? clamp(cur / dur, 0, 1) : 0,
       time: fmt(cur),
-      total: dur > 0 ? fmt(dur) : '--:--'
+      total: dur > 0 ? fmt(dur) : '--:--',
+      // 展开态额外内容
+      lyric: lyricAt(cur),
+      focusText: (typeof focus !== 'undefined' && focus.running) ? '专注 ' + fmt(focus.left) : '',
+      focusRunning: (typeof focus !== 'undefined') ? !!focus.running : false,
+      mixText: mixLabel()
     }));
   } catch { }
 }, 600);
@@ -6379,6 +6778,13 @@ function paintQuality() {
       : '当前账号不是会员：无损 / Hi-Res 会被服务端降级到 320k';
   }
 
+  const isz = ISLAND_SIZES[settings.islandSize] || ISLAND_SIZES.medium;
+  const iszNow = $('#setIslandSizeNow');
+  if (iszNow) iszNow.textContent = isz.label;
+  $$('#setIslandSize .q-btn').forEach((b) => {
+    b.classList.toggle('on', b.dataset.is === (settings.islandSize || 'medium'));
+  });
+
   const nu = $('#setNoticeUrl');
   if (nu && document.activeElement !== nu) nu.value = settings.noticeUrl || '';
   const ns = $('#setNoticeState');
@@ -6397,6 +6803,57 @@ function paintSettings() {
   $('#setAutoplay').checked = !!settings.autoplay;
   $('#setAutoScan').checked = !!settings.autoScan;
   $('#setRescan').disabled = !settings.downloadDir;
+  paintIsland();
+}
+
+/* ---- 灵动岛设置（独立标签页） ---- */
+const ISLAND_THEME_NAMES = { auto: '跟随应用', black: '曜石黑', white: '樱花白', pink: '樱花粉' };
+const ISLAND_POS_NAMES = { top: '顶部居中', bottom: '底部居中', topLeft: '左上', topRight: '右上' };
+
+function islandCfg() {
+  if (!settings.island) settings.island = {};
+  return settings.island;
+}
+
+/** auto 配色解析成实际配色（跟随应用本体主题）。 */
+function islandEffectiveTheme() {
+  const t = islandCfg().theme || 'auto';
+  if (t !== 'auto') return t;
+  const app = document.documentElement.dataset.theme;
+  return app === 'dark' ? 'black' : (app === 'pink' ? 'pink' : 'white');
+}
+
+function paintIsland() {
+  const isl = islandCfg();
+  const theme = isl.theme || 'auto';
+  $$('#setIslandTheme .is-theme').forEach((b) => b.classList.toggle('on', b.dataset.theme === theme));
+  const tn = $('#setIslandThemeNow');
+  if (tn) tn.textContent = ISLAND_THEME_NAMES[theme] || '跟随应用';
+
+  const pos = isl.position || 'top';
+  $$('#setIslandPos .is-pos').forEach((b) => b.classList.toggle('on', b.dataset.pos === pos));
+  const pn = $('#setIslandPosNow');
+  if (pn) pn.textContent = ISLAND_POS_NAMES[pos] || '顶部居中';
+
+  const click = $('#setIslandClick');
+  if (click) click.checked = isl.clickExpand !== false;
+  const hover = $('#setIslandHover');
+  if (hover) hover.checked = isl.hoverExpand !== false;
+  const fs = $('#setIslandFullscreen');
+  if (fs) fs.checked = !!isl.hideOnFullscreen;
+
+  const idle = isl.idleSeconds ?? 5;
+  $$('#setIslandIdle .q-btn').forEach((b) => b.classList.toggle('on', Number(b.dataset.idle) === Number(idle)));
+  const inow = $('#setIslandIdleNow');
+  if (inow) inow.textContent = Number(idle) > 0 ? `${idle} 秒` : '不收起';
+
+  const size = settings.islandSize || 'medium';
+  $$('#setIslandSize .q-btn').forEach((b) => b.classList.toggle('on', b.dataset.is === size));
+  const sn = $('#setIslandSizeNow');
+  if (sn) sn.textContent = (ISLAND_SIZES[size] || ISLAND_SIZES.medium).label;
+
+  const pv = $('#islandPreview');
+  if (pv) pv.dataset.theme = islandEffectiveTheme();
 }
 
 function saveSettings() {
@@ -6406,7 +6863,13 @@ function saveSettings() {
     settings: {
       downloadDir: settings.downloadDir,
       autoplay: settings.autoplay,
-      autoScan: settings.autoScan
+      autoScan: settings.autoScan,
+      quality: settings.quality,
+      noticeUrl: settings.noticeUrl,
+      islandSize: settings.islandSize,
+      island: settings.island,
+      autoCleanCache: settings.autoCleanCache
+      // localFiles 不存：体积大且每次扫描都会重建
     }
   }));
 }
@@ -6534,15 +6997,33 @@ if (host) {
         break;
 
       case 'pill-prev':
-        setTrack(state.i - 1, { autoplay: true });
+        stepTrack(-1);
         break;
 
       case 'pill-next':
-        setTrack(state.i + 1, { autoplay: true });
+        stepTrack(1);
+        break;
+
+      case 'pill-seek':
+        // 灵动岛展开态拖动进度条
+        if (typeof m.p === 'number') {
+          if (state.mode === 'net' && netAudio && netAudio.duration) {
+            netAudio.currentTime = clamp(m.p, 0, 0.999) * netAudio.duration;
+          } else {
+            seek(m.p);
+          }
+        }
+        break;
+
+      case 'song-lyric':
+        // 宿主代理拿到的 LRC 原文；只有当前曲目匹配时才采用
+        if (m.id && String(m.id) === lyrics.id) lyrics.lines = parseLrc(m.lrc || '');
         break;
 
       case 'settings':
         Object.assign(settings, m.settings || {});
+        // island 段要深合并，否则默认字段会被整个覆盖掉
+        if (m.settings && m.settings.island) Object.assign(settings.island, m.settings.island);
         if (!Array.isArray(settings.localFiles)) settings.localFiles = [];
         paintSettings();
         if (settings.downloadDir && settings.autoScan) scanLocal(settings.downloadDir);
@@ -6686,6 +7167,14 @@ if (host) {
   });
   host.postMessage(JSON.stringify({ cmd: 'get-settings' }));
 
+  // 告诉宿主当前主题（灵动岛「跟随应用」配色要用）
+  try {
+    host.postMessage(JSON.stringify({
+      cmd: 'app-theme',
+      theme: document.documentElement.dataset.theme || 'light'
+    }));
+  } catch { }
+
   // 启动公告：等主界面稳定后弹出
   setTimeout(() => { try { bootstrapNotice(); } catch { } }, 1200);
 
@@ -6698,6 +7187,77 @@ if (host) {
     settings.autoCleanCache = acBox.checked;
     saveSettings();
     toast(acBox.checked ? '播放结束后会自动清理解密缓存' : '解密缓存将保留');
+  });
+
+  /* ---- 设置标签页切换 ---- */
+  const tabsBox = document.getElementById('setTabs');
+  if (tabsBox) tabsBox.addEventListener('click', (e) => {
+    const btn = e.target.closest('.set-tab');
+    if (!btn) return;
+    const pane = btn.dataset.pane;
+    $$('.set-tab').forEach((x) => x.classList.toggle('on', x === btn));
+    ['pref', 'island', 'about'].forEach((p) => {
+      const el = document.getElementById('pane' + p.charAt(0).toUpperCase() + p.slice(1));
+      if (el) el.hidden = (p !== pane);
+    });
+  });
+
+  /* ---- 灵动岛设置 ---- */
+  const islandThemeBox = document.getElementById('setIslandTheme');
+  if (islandThemeBox) islandThemeBox.addEventListener('click', (e) => {
+    const btn = e.target.closest('.is-theme');
+    if (!btn) return;
+    islandCfg().theme = btn.dataset.theme;
+    paintIsland();
+    saveSettings();
+    toast('灵动岛配色：' + (ISLAND_THEME_NAMES[btn.dataset.theme] || ''));
+  });
+
+  const islandPosBox = document.getElementById('setIslandPos');
+  if (islandPosBox) islandPosBox.addEventListener('click', (e) => {
+    const btn = e.target.closest('.is-pos');
+    if (!btn) return;
+    islandCfg().position = btn.dataset.pos;
+    paintIsland();
+    saveSettings();
+    toast('灵动岛位置：' + (ISLAND_POS_NAMES[btn.dataset.pos] || ''));
+  });
+
+  const islandClickBox = document.getElementById('setIslandClick');
+  if (islandClickBox) islandClickBox.addEventListener('change', () => {
+    islandCfg().clickExpand = islandClickBox.checked;
+    saveSettings();
+  });
+
+  const islandHoverBox = document.getElementById('setIslandHover');
+  if (islandHoverBox) islandHoverBox.addEventListener('change', () => {
+    islandCfg().hoverExpand = islandHoverBox.checked;
+    saveSettings();
+  });
+
+  const islandFsBox = document.getElementById('setIslandFullscreen');
+  if (islandFsBox) islandFsBox.addEventListener('change', () => {
+    islandCfg().hideOnFullscreen = islandFsBox.checked;
+    saveSettings();
+    toast(islandFsBox.checked ? '全屏应用时会隐藏灵动岛' : '全屏应用时也显示灵动岛');
+  });
+
+  $$('#setIslandIdle .q-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      islandCfg().idleSeconds = Number(b.dataset.idle);
+      paintIsland();
+      saveSettings();
+      toast(Number(b.dataset.idle) > 0 ? `闲置 ${b.dataset.idle} 秒后收起` : '灵动岛不再自动收起');
+    });
+  });
+
+  $$('#setIslandSize .q-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      settings.islandSize = b.dataset.is;
+      paintIsland();
+      saveSettings();
+      toast('灵动岛大小：' + (ISLAND_SIZES[b.dataset.is] || ISLAND_SIZES.medium).label);
+    });
   });
 
   const noticeSave = document.getElementById('setNoticeSave');
@@ -6901,6 +7461,24 @@ if (bridge) {
   // tell the host we are painted, so it can show the window without a white flash
   bridge.postMessage('ready');
 }
+
+/* ==================================================================
+   调试句柄
+   页面脚本整体在一个 IIFE 里，自动化验证（CDP）拿不到内部状态。
+   这里只暴露读取和少量操作入口，供 D:\CBSR\MiniMax-M4\island\cdp.js 使用。
+   注意：不能叫 __ams —— 页面里 Ambience 的 _export() 会用 __ams 这个名字覆盖它。
+   本地桌面应用，WebView2 只加载 ams.local，没有外部页面能访问它。
+   ================================================================== */
+window.__amsDebug = {
+  get state() { return state; },
+  get settings() { return settings; },
+  get lyrics() { return lyrics; },
+  get netSong() { return netSong; },
+  get focus() { return focus; },
+  get netAudio() { return netAudio; },
+  viewSongs, curSong, playOnline, stepTrack, setTrack, togglePlay,
+  requestLyric, lyricAt, paintIsland, saveSettings, mixLabel
+};
 
 })();
 </script>
