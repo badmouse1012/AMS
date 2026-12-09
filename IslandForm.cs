@@ -702,7 +702,10 @@ public sealed class IslandForm : Form
             var ty2 = iy + (float)Mix(26, 26, 42, wMin, wCmp, wExp) * k;
             var titleSize = t2 > 0.5 ? 16f : 12f;
             var subSize = t2 > 0.5 ? 11f : 10f;
-            var maxTextW = (float)Mix(CMP_W - 46 - 80, CMP_W - 46 - 80, EXP_W - 114 - 16, wMin, wCmp, wExp) * k;
+            // 紧凑态文字右边界要停在波形左侧（波形从 x=212 起），留 8px 间隙；
+            // 之前按 CMP_W-46-80=194 算，文字能占到 x=240，和波形叠在一起。
+            // 展开态文字右边没有东西（按钮在第二行），可以一直用到右边距。
+            var maxTextW = (float)Mix(158, 158, EXP_W - 114 - 16, wMin, wCmp, wExp) * k;
             DrawTextClipped(g, string.IsNullOrWhiteSpace(_title) ? "未播放" : _title, titleSize, true,
                 new RectangleF(tx, ty1 - 4 * k, maxTextW, (titleSize + 8) * k), WithAlpha(th.Text, textA));
             DrawTextClipped(g, _sub, subSize, false,

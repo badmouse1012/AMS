@@ -1793,6 +1793,14 @@ html[data-theme="dark"] .pill-badge{ background:rgba(255,255,255,.06); }
 .cv-layer svg{ position:absolute; inset:0; width:100%; height:100%; }
 .cv-layer.in{ opacity:1; transform:none; }
 .cv-layer.out{ opacity:0; transform:scale(1.08); }
+/* 真实封面：盖在生成的封面画之上，加载失败时移除，露出下层占位 */
+.cv-img{
+  position:absolute; inset:0;
+  width:100%; height:100%;
+  object-fit:cover;
+  display:block;
+  border-radius:inherit;
+}
 
 .now-cover::before{
   content:"";
@@ -3975,6 +3983,16 @@ function paintCover(host, song, instant = false) {
   const layer = document.createElement('div');
   layer.className = 'cv-layer';
   layer.innerHTML = artSVG(song);
+  const url = coverUrl(song, 300);
+  if (url) {
+    const img = document.createElement('img');
+    img.className = 'cv-img';
+    img.alt = '';
+    img.decoding = 'async';
+    img.onerror = () => img.remove();   // 拿不到就露出下层的生成封面
+    img.src = url;
+    layer.appendChild(img);
+  }
   if (instant) {
     host.innerHTML = '';
     host.appendChild(layer);
@@ -3989,6 +4007,27 @@ function paintCover(host, song, instant = false) {
     });
   }
   host.style.setProperty('--cover-bg', `linear-gradient(150deg, ${song.c[0]}, ${song.c[1]})`);
+}
+
+/**
+ * 真实封面地址（网易云 CDN 支持 ?param=宽y高 直接要小图）。
+ * 没有封面（本地歌曲 / NCM）返回空串，调用方继续用生成的封面画。
+ */
+function coverUrl(song, size = 300) {
+  const u = song && song.cover;
+  if (!u) return '';
+  if (u.indexOf('music.126.net') >= 0) {
+    return u + (u.indexOf('?') >= 0 ? '&' : '?') + `param=${size}y${size}`;
+  }
+  return u;
+}
+
+/** 列表行里的封面：生成封面画打底，真实封面盖在上面。 */
+function coverHTML(song, size = 120) {
+  const url = coverUrl(song, size);
+  if (!url) return artSVG(song);
+  return artSVG(song) +
+    `<img class="cv-img" src="${url}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`;
 }
 
 /* ==================================================================
@@ -4406,7 +4445,7 @@ function rowHTML(s, index, active, vidx) {
   const no = index >= 0 ? index + 1 : (vidx != null && vidx >= 0 ? vidx + 1 : '');
   return `<button class="song${active ? ' is-active' : ''}" data-i="${index}" data-vidx="${vidx == null ? '' : vidx}" style="--cover-bg:linear-gradient(150deg, ${s.c[0]}, ${s.c[1]})">
     <span class="idx"><span>${no}</span>${eqHTML}</span>
-    <span class="cover">${artSVG(s)}<span class="cv-play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8.4 5.8c0-.9 1-1.4 1.7-.9l7.4 5.1c.6.4.6 1.3 0 1.7l-7.4 5.1c-.8.5-1.7 0-1.7-.9V5.8Z"/></svg></span></span>
+    <span class="cover">${coverHTML(s)}<span class="cv-play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8.4 5.8c0-.9 1-1.4 1.7-.9l7.4 5.1c.6.4.6 1.3 0 1.7l-7.4 5.1c-.8.5-1.7 0-1.7-.9V5.8Z"/></svg></span></span>
     <span class="song-main">
       <span class="song-title">${s.title}</span>
       <span class="song-sub">${s.artist} · ${s.album}</span>
