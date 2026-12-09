@@ -43,6 +43,16 @@ internal static class TrayMenuTheme
     public static readonly Color CardBorder = Color.FromArgb(255, 222, 232);
     public static readonly Color Danger = Color.FromArgb(229, 72, 77);
 
+    // ---- 版式常量（逻辑像素）----
+    // 左边距按"图标左缘离菜单左边 8"收紧：第一版是 20/48（肉眼明显空一块），
+    // 第二版 14/40 用户仍嫌空，这一版 8/32。
+    public const float MenuWidth = 236f;   // 菜单整体宽度
+    public const float PadX = 8f;          // 头部内容（分割线 / 进度条 / 正在播放）左右边距
+    public const float IconX = 8f;         // 菜单项图标左缘
+    public const float IconSize = 16f;
+    public const float TextX = 32f;        // 文字左缘（头部标题与菜单项文字同一条竖线）
+    public const float CardInset = 4f;     // hover 卡片左右留白
+
     /// <summary>逻辑像素 → 字号（pt）。GDI+ 会按当前 DPI 放大，所以这里与 DPI 无关。</summary>
     public static Font Font(float logicalPx, bool bold = false)
         => new("Microsoft YaHei UI", logicalPx * 0.75f, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
@@ -184,7 +194,7 @@ internal static class TrayGraphics
 /// <summary>菜单头：粉色渐变 + 爱心 LOGO + 正在播放 + 进度条。</summary>
 internal sealed class TrayHeaderControl : Control
 {
-    public const float LogicalWidth = 264f;
+    public const float LogicalWidth = TrayMenuTheme.MenuWidth;
     public const float LogicalHeight = 96f;
 
     private string _title = "未播放";
@@ -232,37 +242,37 @@ internal sealed class TrayHeaderControl : Control
                    TrayMenuTheme.HeadTop, TrayMenuTheme.HeadBottom, LinearGradientMode.Vertical))
             g.FillRectangle(br, 0, 0, w, h);
 
-        // 爱心 LOGO + 标题
-        TrayIcons.DrawHeart(g, new RectangleF(17 * s, 19 * s, 22 * s, 22 * s), TrayMenuTheme.HeadText);
+        // 爱心 LOGO + 标题（爱心中心与菜单项图标中心对齐，标题与菜单项文字同一条竖线）
+        TrayIcons.DrawHeart(g, new RectangleF(6 * s, 19 * s, 22 * s, 22 * s), TrayMenuTheme.HeadText);
 
         using (var fTitle = TrayMenuTheme.Font(15, true))
         using (var fSub = TrayMenuTheme.Font(10))
         {
             TextRenderer.DrawText(g, "AMS", fTitle,
-                new Rectangle((int)(48 * s), (int)(12 * s), (int)(90 * s), (int)(22 * s)),
+                new Rectangle((int)(TrayMenuTheme.TextX * s), (int)(12 * s), (int)(90 * s), (int)(22 * s)),
                 TrayMenuTheme.HeadText,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "I MISS · 爱弥斯", fSub,
-                new Rectangle((int)(48 * s), (int)(33 * s), (int)(180 * s), (int)(18 * s)),
+                new Rectangle((int)(TrayMenuTheme.TextX * s), (int)(33 * s), (int)(180 * s), (int)(18 * s)),
                 TrayMenuTheme.HeadSubText,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
         // 分割线
         using (var pen = new Pen(Color.FromArgb(150, 255, 255, 255), Math.Max(1f, s)))
-            g.DrawLine(pen, 18 * s, 62 * s, w - 18 * s, 62 * s);
+            g.DrawLine(pen, TrayMenuTheme.PadX * s, 62 * s, w - TrayMenuTheme.PadX * s, 62 * s);
 
         // 正在播放 + 曲目
         using (var fTag = TrayMenuTheme.Font(9))
         using (var fSong = TrayMenuTheme.Font(11, true))
         {
             TextRenderer.DrawText(g, "正在播放", fTag,
-                new Rectangle((int)(18 * s), (int)(67 * s), (int)(48 * s), (int)(18 * s)),
+                new Rectangle((int)(TrayMenuTheme.PadX * s), (int)(67 * s), (int)(48 * s), (int)(18 * s)),
                 TrayMenuTheme.HeadSubText,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
-            var left = (int)(64 * s);
-            var right = (int)(w - 18 * s);
+            var left = (int)((TrayMenuTheme.PadX + 48) * s);
+            var right = (int)(w - TrayMenuTheme.PadX * s);
             TextRenderer.DrawText(g, _title, fSong,
                 new Rectangle(left, (int)(66 * s), Math.Max(10, right - left), (int)(20 * s)),
                 TrayMenuTheme.HeadText,
@@ -271,8 +281,8 @@ internal sealed class TrayHeaderControl : Control
         }
 
         // 进度条
-        var barX = 18 * s;
-        var barW = w - 36 * s;
+        var barX = TrayMenuTheme.PadX * s;
+        var barW = w - 2 * TrayMenuTheme.PadX * s;
         var barY = 88 * s;
         var barH = Math.Max(2f, 2 * s);
         using (var back = new SolidBrush(TrayMenuTheme.TrackBarBack))
@@ -293,7 +303,7 @@ internal sealed class TrayHeaderControl : Control
 /// </summary>
 internal sealed class TrayMenuItemControl : Control
 {
-    public const float LogicalWidth = 264f;   // 与菜单同宽，左右留白在内部画
+    public const float LogicalWidth = TrayMenuTheme.MenuWidth;   // 与菜单同宽，左右留白在内部画
     public const float LogicalHeight = 40f;   // 36 内容 + 上下各 2 的卡片留白
 
     /// <summary>鼠标左键在该项上松开时触发。</summary>
@@ -362,7 +372,8 @@ internal sealed class TrayMenuItemControl : Control
 
         if (_hover)
         {
-            var card = new RectangleF(10 * s, 2 * s, w - 20 * s, h - 4 * s);
+            var inset = TrayMenuTheme.CardInset * s;
+            var card = new RectangleF(inset, 2 * s, w - 2 * inset, h - 4 * s);
             using (var white = new SolidBrush(TrayMenuTheme.CardHover))
                 g.FillRoundedRect(white, card, 10 * s);
             using (var pen = new Pen(TrayMenuTheme.CardBorder, Math.Max(1f, s)))
@@ -380,10 +391,11 @@ internal sealed class TrayMenuItemControl : Control
             ? TrayMenuTheme.Danger
             : (_hover ? TrayMenuTheme.TextHover : TrayMenuTheme.Text);
 
-        var iconBox = new RectangleF(20 * s, (h - 16 * s) / 2f, 16 * s, 16 * s);
+        var iconSize = TrayMenuTheme.IconSize * s;
+        var iconBox = new RectangleF(TrayMenuTheme.IconX * s, (h - iconSize) / 2f, iconSize, iconSize);
         TrayIcons.Draw(g, _icon, iconBox, iconColor);
 
-        var textLeft = (int)(48 * s);
+        var textLeft = (int)(TrayMenuTheme.TextX * s);
         using var font = TrayMenuTheme.Font(12, _hover);
         TextRenderer.DrawText(g, Text, font,
             new Rectangle(textLeft, 0, Math.Max(10, w - textLeft - (int)(16 * s)), h),
@@ -417,7 +429,7 @@ internal sealed class TraySeparatorControl : Control
             g.FillRectangle(bg, 0, 0, Width, Height);
         using var pen = new Pen(TrayMenuTheme.Separator, Math.Max(1f, _scale));
         var y = Height / 2f;
-        g.DrawLine(pen, 18 * _scale, y, Width - 18 * _scale, y);
+        g.DrawLine(pen, TrayMenuTheme.PadX * _scale, y, Width - TrayMenuTheme.PadX * _scale, y);
     }
 }
 
