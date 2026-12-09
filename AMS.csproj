@@ -18,6 +18,10 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 独立托盘测试程序及其 obj 生成文件不参与 AMS 主程序编译 -->
+    <Compile Remove="_traytest/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3351.48" />
     <PackageReference Include="QRCoder" Version="1.4.3" />
   </ItemGroup>

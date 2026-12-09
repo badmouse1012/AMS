@@ -3254,11 +3254,11 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
         </svg>
       </div>
       <h2 class="close-title">要退到哪里？</h2>
-      <p class="close-sub">收进灵动岛继续播放，点岛上的封面就能回来。</p>
+      <p class="close-sub">收进系统托盘或灵动岛继续播放，也可以完全退出。</p>
       <div class="close-actions">
         <button class="close-btn tray" id="closeMin" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><rect x="3" y="5" width="18" height="14" rx="2.4"/></svg>
-          <span>最小化到任务栏</span>
+          <span>最小化到托盘</span>
         </button>
         <button class="close-btn tray2" id="closeIsland" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="8" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
@@ -6522,6 +6522,19 @@ if (host) {
         }
         break;
 
+      case 'pill-play':
+        // 宿主（灵动岛窗口 / 托盘右键菜单）的播放按钮
+        togglePlay();
+        break;
+
+      case 'pill-prev':
+        setTrack(state.i - 1, { autoplay: true });
+        break;
+
+      case 'pill-next':
+        setTrack(state.i + 1, { autoplay: true });
+        break;
+
       case 'settings':
         Object.assign(settings, m.settings || {});
         if (!Array.isArray(settings.localFiles)) settings.localFiles = [];
@@ -6847,7 +6860,7 @@ if (bridge) {
 
   const dots = $$('.traffic i');
   const actions = ['close', 'min', 'max'];
-  const tips = ['关闭', '最小化', '最大化 / 还原'];
+  const tips = ['关闭', '最小化到托盘', '最大化 / 还原'];
   dots.forEach((dot, i) => {
     dot.setAttribute('role', 'button');
     dot.setAttribute('tabindex', '0');
