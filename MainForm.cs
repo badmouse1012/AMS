@@ -1096,8 +1096,9 @@ public sealed class MainForm : Form
                         var focusRunning = root.TryGetProperty("focusRunning", out var frEl)
                                            && frEl.ValueKind == System.Text.Json.JsonValueKind.True;
                         var mixText = root.TryGetProperty("mixText", out var mxEl) ? mxEl.GetString() : "";
+                        var cover = root.TryGetProperty("cover", out var cvEl) ? cvEl.GetString() : "";
                         _island?.ApplyState(t ?? "", sb ?? "", pl, pg, tm ?? "00:00", tt ?? "--:--",
-                                            lyric ?? "", focusText ?? "", focusRunning, mixText ?? "");
+                                            lyric ?? "", focusText ?? "", focusRunning, mixText ?? "", cover ?? "");
                         // 托盘菜单头部也用同一份状态（页面无条件每 600ms 推送，不限于岛模式）
                         _trayMenu?.SetState(t ?? "", sb ?? "", pl, pg, tm ?? "00:00", tt ?? "--:--");
                     }

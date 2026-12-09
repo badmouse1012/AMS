@@ -195,7 +195,8 @@ public sealed class IslandForm : Form
     }
 
     public void ApplyState(string title, string sub, bool playing, double progress,
-                           string time, string total, string lyric, string focusText, bool focusRunning, string mixText)
+                           string time, string total, string lyric, string focusText, bool focusRunning, string mixText,
+                           string coverUrl = "")
     {
         var trackChanged = _title != title || _playing != playing;
         _title = title ?? "";
@@ -214,7 +215,97 @@ public sealed class IslandForm : Form
             _lastActivityMs = Environment.TickCount64;
             _contentDirty = true;
         }
+        if (!string.Equals(coverUrl ?? "", _coverUrl, StringComparison.Ordinal))
+        {
+            _coverUrl = coverUrl ?? "";
+            LoadCover(_coverUrl);
+        }
         Kick();
+    }
+
+    // ---------------- 封面 ----------------
+
+    private static readonly HttpClient _imgClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly Dictionary<string, Bitmap> _coverCache = new();
+    private readonly object _coverLock = new();
+    private string _coverUrl = "";
+    private string _loadingUrl = "";
+    private Bitmap? _cover;
+
+    /// <summary>
+    /// 封面下载 + 缓存。下载在后台线程，拿到后回到 UI 线程再换图
+    /// （Render 在 UI 线程跑，不能让后台线程直接改 _cover）。
+    /// </summary>
+    private void LoadCover(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            _cover = null;
+            _contentDirty = true;
+            Kick();
+            return;
+        }
+
+        lock (_coverLock)
+        {
+            if (_coverCache.TryGetValue(url, out var cached))
+            {
+                _cover = cached;
+                _contentDirty = true;
+                Kick();
+                return;
+            }
+        }
+
+        if (_loadingUrl == url) return;
+        _loadingUrl = url;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // 网易云 CDN 支持 ?param=宽y高，直接要小图，省流量也省内存
+                var fetch = url;
+                if (fetch.Contains("music.126.net", StringComparison.OrdinalIgnoreCase) &&
+                    !fetch.Contains("param=", StringComparison.OrdinalIgnoreCase))
+                {
+                    fetch += (fetch.Contains('?') ? "&" : "?") + "param=400y400";
+                }
+
+                var bytes = await _imgClient.GetByteArrayAsync(fetch);
+                using var ms = new MemoryStream(bytes);
+                var bmp = new Bitmap(ms);
+                lock (_coverLock)
+                {
+                    // 缓存别无限涨：超过 24 张就丢最早的几张
+                    if (_coverCache.Count >= 24)
+                    {
+                        var drop = _coverCache.Keys.Take(8).ToList();
+                        foreach (var k in drop)
+                        {
+                            if (_coverCache.TryGetValue(k, out var old) && !ReferenceEquals(old, _cover)) old.Dispose();
+                            _coverCache.Remove(k);
+                        }
+                    }
+                    _coverCache[url] = bmp;
+                }
+
+                // 回到 UI 线程换图；期间可能已经切歌了，要再核对一次 URL
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (_coverUrl != url) return;
+                        _cover = bmp;
+                        _contentDirty = true;
+                        Kick();
+                    }));
+                }
+                catch { }
+            }
+            catch { /* 封面拿不到就继续用渐变 + 爱心占位 */ }
+            finally { _loadingUrl = ""; }
+        });
     }
 
     public void AnimateIn()
@@ -720,6 +811,24 @@ public sealed class IslandForm : Form
     private void DrawCover(Graphics g, RectangleF r, float radius, float k)
     {
         using var path = RoundedF(r, radius);
+        var img = _cover;
+        if (img != null && img.Width > 0 && img.Height > 0)
+        {
+            // 真实封面：按 cover 方式等比裁剪填满圆角框
+            var clip = g.Clip;
+            g.SetClip(path, CombineMode.Replace);
+            var scale = Math.Max(r.Width / img.Width, r.Height / img.Height);
+            var dw = img.Width * scale;
+            var dh = img.Height * scale;
+            g.DrawImage(img, new RectangleF(r.X + (r.Width - dw) / 2f, r.Y + (r.Height - dh) / 2f, dw, dh));
+            g.Clip = clip;
+            // 轻微高光，和占位封面保持一致的质感
+            using var sheen = new LinearGradientBrush(r,
+                Color.FromArgb(46, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f);
+            g.FillPath(sheen, path);
+            return;
+        }
+
         using (var brush = new LinearGradientBrush(r, Color.FromArgb(255, 150, 178), Color.FromArgb(255, 196, 214), 60f))
             g.FillPath(brush, path);
         // 白色爱心（AMS 品牌）：心形整体宽度取封面的 0.46，之前直接用封面边长会撑满并被裁
@@ -984,6 +1093,12 @@ public sealed class IslandForm : Form
         {
             _pump?.Dispose();
             _surface?.Dispose();
+            lock (_coverLock)
+            {
+                foreach (var bmp in _coverCache.Values) bmp.Dispose();
+                _coverCache.Clear();
+            }
+            _cover = null;
             if (_dib != IntPtr.Zero) DeleteObject(_dib);
             if (_memDc != IntPtr.Zero) DeleteDC(_memDc);
         }

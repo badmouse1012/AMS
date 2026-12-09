@@ -5243,6 +5243,7 @@ setInterval(() => {
       total: dur > 0 ? fmt(dur) : '--:--',
       // 展开态额外内容
       lyric: lyricAt(cur),
+      cover: song?.cover || '',
       focusText: (typeof focus !== 'undefined' && focus.running) ? '专注 ' + fmt(focus.left) : '',
       focusRunning: (typeof focus !== 'undefined') ? !!focus.running : false,
       mixText: mixLabel()
@@ -6184,6 +6185,7 @@ function toSongFromNet(t) {
     root: 40 + (seed % 16),
     sw: '在线',
     netId: t.id,
+    cover: t.cover || '',
   };
 }
 

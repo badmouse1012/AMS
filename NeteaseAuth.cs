@@ -287,8 +287,18 @@ public sealed class NeteaseAuth : IDisposable
             else if (t.TryGetProperty("album", out var alb) && alb.TryGetProperty("name", out var an2))
                 album = an2.GetString() ?? "";
 
+            // 封面：新接口在 al.picUrl，老接口在 album.picUrl，个别直接在根上
+            string cover = "";
+            if (t.TryGetProperty("al", out var c1) && c1.TryGetProperty("picUrl", out var p1))
+                cover = p1.GetString() ?? "";
+            else if (t.TryGetProperty("album", out var c2) && c2.TryGetProperty("picUrl", out var p2))
+                cover = p2.GetString() ?? "";
+            else if (t.TryGetProperty("picUrl", out var p3))
+                cover = p3.GetString() ?? "";
+
             return "{\"id\":\"" + Esc(id) + "\",\"title\":\"" + Esc(name) +
                    "\",\"artist\":\"" + Esc(artist) + "\",\"album\":\"" + Esc(album) +
+                   "\",\"cover\":\"" + Esc(cover) +
                    "\",\"dur\":" + (dur / 1000) + "}";
         }
         catch { return null; }
