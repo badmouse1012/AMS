@@ -42,7 +42,7 @@ public sealed class MainForm : Form
         public string Theme = "auto";          // auto | black | white | pink
         public string Position = "top";        // top | bottom | topLeft | topRight
         public string Size = "medium";         // small | medium | large
-        public bool HoverExpand = true;
+        public bool HoverExpand = false;       // 默认关：展开要靠点击
         public bool ClickExpand = true;
         public int IdleSeconds = 5;
         public bool HideOnFullscreen = false;

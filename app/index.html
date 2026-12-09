@@ -3690,7 +3690,7 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
           <div class="set-row">
             <div class="set-row-text">
               <b>悬停展开</b>
-              <small>鼠标停在岛上 0.3 秒后自动展开，移开收起</small>
+              <small>默认关闭。开启后鼠标停在岛上 0.3 秒自动展开</small>
             </div>
             <label class="set-switch">
               <input type="checkbox" id="setIslandHover">
@@ -4072,7 +4072,7 @@ const settings = {
   island: {
     theme: 'auto',          // auto（跟随应用主题）| black | white | pink
     position: 'top',        // top | bottom | topLeft | topRight
-    hoverExpand: true,      // 鼠标停在岛上 0.3s 后展开
+    hoverExpand: false,     // 悬停展开：默认关，展开要靠点击
     clickExpand: true,      // 点击展开 / 收起
     idleSeconds: 5,         // 闲置多少秒后缩成极简；0 = 不收起
     hideOnFullscreen: false // 全屏应用时隐藏
