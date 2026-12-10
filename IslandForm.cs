@@ -69,6 +69,7 @@ public sealed class IslandForm : Form
     private const int NOTICE_MS = 2600;
     private const int FLIP_MS = 420;
     private const int RIPPLE_MS = 460;
+    private const int LYRIC_FADE_MS = 300;
 
     // ---- 弹簧（质量 = 1）。临界阻尼 ≈ 27.6，取 22 → 略欠阻尼，带过冲 ----
     private const double SPRING_STIFF = 190.0;
@@ -94,6 +95,9 @@ public sealed class IslandForm : Form
     private string _lyric = "";
     private string _lyricNext = "";
     private string _lyricPrev = "";
+    // 歌词切换过渡：记住上一组三行，切换时旧行淡出上移、新行淡入
+    private string _lyricOld = "", _lyricNextOld = "", _lyricPrevOld = "";
+    private long _lyricSwapMs;
     private string _focusText = "";
     private string _mixText = "";
     private string _loop = "list";
@@ -246,6 +250,18 @@ public sealed class IslandForm : Form
                            string loop = "list", double volume = 0.6, string quality = "")
     {
         var trackChanged = _title != title || _playing != playing;
+        var lyricChanged = !string.Equals(_lyric, lyric ?? "", StringComparison.Ordinal)
+                        || !string.Equals(_lyricNext, lyricNext ?? "", StringComparison.Ordinal)
+                        || !string.Equals(_lyricPrev, lyricPrev ?? "", StringComparison.Ordinal);
+        if (lyricChanged)
+        {
+            // 记住切换前的那一组，绘制时做淡出 / 淡入
+            _lyricPrevOld = _lyricPrev;
+            _lyricOld = _lyric;
+            _lyricNextOld = _lyricNext;
+            _lyricSwapMs = Environment.TickCount64;
+            _contentDirty = true;
+        }
         _title = title ?? "";
         _sub = sub ?? "";
         _playing = playing;
@@ -469,7 +485,8 @@ public sealed class IslandForm : Form
         var waveTick = _playing && nowMs - _lastPaintMs >= 16;
         var rippleActive = _ripples.Count > 0;
         var flipActive = nowMs - _flipStartMs < FLIP_MS;
-        var needPaint = animating || _contentDirty || waveTick || rippleActive || flipActive
+        var lyricFading = LyricFade() < 1;
+        var needPaint = animating || _contentDirty || waveTick || rippleActive || flipActive || lyricFading
                         || _slide != _lastSlide || Math.Abs(_noticeAlpha - noticeTarget) > 0.01;
 
         if (needPaint)
@@ -480,7 +497,7 @@ public sealed class IslandForm : Form
             if (w > 0 && h > 0)
             {
                 EnsureSurface(w, h);
-                if (_contentDirty || animating || waveTick || rippleActive || flipActive
+                if (_contentDirty || animating || waveTick || rippleActive || flipActive || lyricFading
                     || Math.Abs(_noticeAlpha - noticeTarget) > 0.01)
                 {
                     using (var g = Graphics.FromImage(_surface!))
@@ -500,7 +517,8 @@ public sealed class IslandForm : Form
             }
         }
 
-        var keepRunning = animating || _playing || _hovering || _closing || rippleActive || flipActive || NoticeActive;
+        var keepRunning = animating || _playing || _hovering || _closing || rippleActive || flipActive
+                           || lyricFading || NoticeActive;
         if (keepRunning) Kick();
         else _pump?.Stop();
     }
@@ -725,15 +743,16 @@ public sealed class IslandForm : Form
                 new RectangleF(tx, ty2 - 3 * k, maxTextW, (subSize + 6) * k), WithAlpha(th.Sub, textA * a0));
         }
 
-        // ---- 歌词态：当前行 + 下一行 ----
+        // ---- 歌词态：当前行 + 下一行（切换时淡出 / 淡入）----
         if (wLyrN > 0.02)
         {
             var lx = ix + 48 * k;
             var lw = (LYR_W - 48 - 62) * k;
-            DrawTextClipped(g, _lyric, 12f, true,
-                new RectangleF(lx, iy + 9 * k, lw, 18 * k), WithAlpha(th.Text, wLyrN));
-            DrawTextClipped(g, _lyricNext, 10f, false,
-                new RectangleF(lx, iy + 25 * k, lw, 15 * k), WithAlpha(th.Sub, wLyrN * 0.85));
+            var fade = LyricFade();
+            DrawLyricLine(g, _lyricOld, _lyric, 12f, true,
+                new RectangleF(lx, iy + 9 * k, lw, 18 * k), th.Text, wLyrN, fade, k);
+            DrawLyricLine(g, _lyricNextOld, _lyricNext, 10f, false,
+                new RectangleF(lx, iy + 25 * k, lw, 15 * k), th.Sub, wLyrN * 0.85, fade, k);
         }
 
         // ---- 下一首（紧凑 + 展开）----
@@ -872,15 +891,16 @@ public sealed class IslandForm : Form
                 g.DrawString(_total, f, b, barX + barW - tw, barY + 9 * k);
             }
 
-            // 三行歌词（用中心对齐 + 固定行高，避免上下行和当前行挤在一起）
+            // 三行歌词（中心对齐 + 固定行高；切换时淡出 / 淡入）
             var ly = Y(180);
             var lw2 = (EXP_W - 32) * k;
-            DrawTextClipped(g, _lyricPrev, 10f, false,
-                new RectangleF(ix + 16 * k, ly - 26 * k, lw2, 15 * k), WithAlpha(th.Sub, a3 * 0.55), center: true);
-            DrawTextClipped(g, _lyric, 12f, true,
-                new RectangleF(ix + 16 * k, ly - 10 * k, lw2, 20 * k), WithAlpha(th.Text, a3), center: true);
-            DrawTextClipped(g, _lyricNext, 10f, false,
-                new RectangleF(ix + 16 * k, ly + 10 * k, lw2, 15 * k), WithAlpha(th.Sub, a3 * 0.55), center: true);
+            var fade3 = LyricFade();
+            DrawLyricLine(g, _lyricPrevOld, _lyricPrev, 10f, false,
+                new RectangleF(ix + 16 * k, ly - 26 * k, lw2, 15 * k), th.Sub, a3 * 0.55, fade3, k, center: true);
+            DrawLyricLine(g, _lyricOld, _lyric, 12f, true,
+                new RectangleF(ix + 16 * k, ly - 10 * k, lw2, 20 * k), th.Text, a3, fade3, k, center: true);
+            DrawLyricLine(g, _lyricNextOld, _lyricNext, 10f, false,
+                new RectangleF(ix + 16 * k, ly + 10 * k, lw2, 15 * k), th.Sub, a3 * 0.55, fade3, k, center: true);
 
             // 音量条
             var vy = Y(EXP_H - 18);
@@ -1041,6 +1061,32 @@ public sealed class IslandForm : Form
         }
         g.DrawString(s, f, b, r, sf);
     }
+
+    /// <summary>歌词行：切换时旧行淡出上移、新行从下方淡入，避免硬跳。</summary>
+    private void DrawLyricLine(Graphics g, string oldText, string newText, float size, bool bold,
+                               RectangleF r, Color color, double alpha, double fade, float k, bool center = false)
+    {
+        if (fade >= 1)
+        {
+            DrawTextClipped(g, newText, size, bold, r, WithAlpha(color, alpha), center);
+            return;
+        }
+        var shift = 7 * k;
+        if (!string.IsNullOrEmpty(oldText))
+        {
+            var ro = new RectangleF(r.X, r.Y - (float)(shift * fade), r.Width, r.Height);
+            DrawTextClipped(g, oldText, size, bold, ro, WithAlpha(color, alpha * (1 - fade)), center);
+        }
+        if (!string.IsNullOrEmpty(newText))
+        {
+            var rn = new RectangleF(r.X, r.Y + (float)(shift * (1 - fade)), r.Width, r.Height);
+            DrawTextClipped(g, newText, size, bold, rn, WithAlpha(color, alpha * fade), center);
+        }
+    }
+
+    /// <summary>歌词切换过渡进度（0 = 刚开始，1 = 完成）。</summary>
+    private double LyricFade()
+        => Math.Clamp((Environment.TickCount64 - _lyricSwapMs) / (double)LYRIC_FADE_MS, 0, 1);
 
     private float DrawChip(Graphics g, float x, float y, string text, string icon, float k, Color bg, Color fg)
     {
@@ -1274,7 +1320,9 @@ public sealed class IslandForm : Form
         base.OnMouseMove(e);
         _lastActivityMs = Environment.TickCount64;
 
-        if (_mouseDown && !_dragging)
+        // 只有按在空白处才允许拖窗口。按在进度条 / 音量条 / 按钮上时不能拖，
+        // 否则拖进度条会把整个岛一起拖走，根本拖不动。
+        if (_mouseDown && !_dragging && _pressed == null)
         {
             var dx = e.X - _downPoint.X;
             var dy = e.Y - _downPoint.Y;
