@@ -646,11 +646,19 @@ public sealed class IslandForm : Form
         _islandRect = island;
 
         // ---- 形态权重 ----
+        // 展开态内容是纵向铺开的（进度条 / 歌词 / 徽标都在下面），
+        // 所以展开权重必须看「高度」而不是宽度：宽度涨得比高度快，
+        // 按宽度算会让内容在岛还没长高时就淡入，露在圆角矩形外面。
         var t1 = Math.Clamp((_curW - MIN_W) / (CMP_W - MIN_W), 0, 1);
-        var t2 = Math.Clamp((_curW - CMP_W) / (EXP_W - CMP_W), 0, 1);
+        var t2 = Math.Clamp((_curH - CMP_H) / (EXP_H - CMP_H), 0, 1);
         var wMin = 1 - t1;
         var wCmp = t1 * (1 - t2);
         var wExp = t1 * t2;
+
+        // 展开态元素的纵向坐标按当前岛高比例缩放（展开态满高时等于原始坐标），
+        // 这样变形途中它们始终待在岛内，而不是先出现在岛外再被"接住"。
+        var hRatio = hPx / (EXP_H * k);
+        float Y(float yExp) => iy + yExp * k * hRatio;
 
         var radius = hPx < 60 * k ? hPx / 2f : Math.Min(40 * k, hPx / 2f);
 
@@ -675,6 +683,11 @@ public sealed class IslandForm : Form
         {
             g.DrawPath(pen, path);
         }
+
+        // ---- 内容全部裁剪到岛圆角矩形内：即使坐标算错也不会画到岛外 ----
+        var savedClip = g.Clip;
+        using (var clipPath = RoundedF(island, radius))
+            g.SetClip(clipPath, CombineMode.Replace);
 
         // ---- 封面（尺寸随形态插值）----
         var coverSize = (float)Mix(24, 32, 84, wMin, wCmp, wExp) * k;
@@ -717,7 +730,9 @@ public sealed class IslandForm : Form
         if (nextA > 0.02)
         {
             var nx = ix + (float)Mix(CMP_W - 22, CMP_W - 22, EXP_W - 16 - 50, wMin, wCmp, wExp) * k;
-            var ny = iy + (float)Mix(22, 22, 82, wMin, wCmp, wExp) * k;
+            // 紧凑态在岛中部，展开态要跟播放键同一行（rowY 随岛高缩放），按展开权重混合
+            var nyCmp = iy + 22 * k;
+            var ny = (float)(nyCmp * (1 - wExp) + Y(82) * wExp);
             DrawGlyph(g, "next", nx, ny, 16 * k, WithAlpha(th.Text, nextA));
             _hitNext = new Rectangle((int)(nx - 16 * k), (int)(ny - 16 * k), (int)(32 * k), (int)(32 * k));
             _hitNextOn = nextA > 0.5;
@@ -729,7 +744,7 @@ public sealed class IslandForm : Form
         if (wExp > 0.02)
         {
             var a = wExp;
-            var rowY = iy + 82 * k;
+            var rowY = Y(82);
             var bx = ix + (EXP_W - 16) * k;
 
             // 返回主界面
@@ -766,7 +781,7 @@ public sealed class IslandForm : Form
             // 进度条
             var barX = ix + 16 * k;
             var barW = (EXP_W - 32) * k;
-            var barY = iy + 118 * k;
+            var barY = Y(118);
             var barH = Math.Max(2f, 4 * k);
             var shown = _seekPreview >= 0 ? _seekPreview : _progress;
             using (var b = new SolidBrush(WithAlpha(th.Track, a)))
@@ -804,9 +819,12 @@ public sealed class IslandForm : Form
                     size = g.MeasureString(_lyricShown, f);
                 }
                 else _lyricShown = _lyric;
-                g.DrawString(_lyricShown, f, b, ix + island.Width / 2f - size.Width / 2f, iy + (EXP_H - 30) * k);
+                g.DrawString(_lyricShown, f, b, ix + island.Width / 2f - size.Width / 2f, Y(EXP_H - 30));
             }
         }
+
+        // 恢复裁剪（内容之外的发光 / 背景不受影响）
+        g.Clip = savedClip;
     }
 
     private string _lyricShown = "";
