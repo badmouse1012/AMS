@@ -4,30 +4,32 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace AMS;
 
 /// <summary>
-/// 灵动岛窗口：分层窗口 + 逐像素 alpha 自绘。
+/// 灵动岛窗口 2.0：分层窗口 + 逐像素 alpha 自绘。
 ///
-/// 设计要点
+/// 形态（逻辑像素，96dpi）
+/// ----------------------
+///   极简  132×36    闲置 / 暂停：封面 + 波形
+///   紧凑  320×44    播放中（没有歌词时）：封面 + 歌名 / 歌手 + 波形 + 下一首
+///   歌词  380×46    播放中（有歌词时）：封面 + 当前歌词 + 下一行 + 波形
+///   通知  320×54    临时：切歌预告 / 专注完成
+///   展开  440×232   点击 / 悬停：封面 + 可视化环 + 标题 + 徽标 + 完整控制 + 进度 + 三行歌词 + 音量
+///
+/// 关键设计
 /// --------
-/// 1. 窗口尺寸固定为「展开态 + 四周留白」，形态变形在窗口内部完成。
-///    为什么不直接改窗口尺寸：分层窗口每帧 resize 要重建 DIB / 位图，
-///    而且窗口位置会跟着跳；固定窗口 + 内部插值既省掉重建，又是真正的「同一个岛在变形」。
-///
-/// 2. 三种形态（逻辑像素）：
-///      极简 132×36   闲置 / 暂停时：封面缩略 + 波形
-///      紧凑 320×44   播放中：封面 + 歌名 / 歌手 + 波形 + 下一首
-///      展开 420×176  点击或悬停：封面 + 标题 + 徽标 + 完整控制 + 进度条 + 歌词
-///    形态之间用阻尼弹簧插值（欠阻尼，带一点过冲 → Q 弹），内容按形态权重交叉淡入淡出。
-///
-/// 3. 渲染仍走 FramePump（WM_RENDERFRAME），不依赖 WM_PAINT / WM_TIMER
-///    （本机分层窗口的绘制消息不可靠；WM_TIMER 会被繁忙队列饿死）。
-///
-/// 4. 圆角由逐像素 alpha 保证，不用 Region（GDI 区域是硬锯齿）。
+/// 1. 窗口尺寸固定为「展开态 + 四周留白」，形态变形在窗口内部完成
+///    （每帧改窗口尺寸要重建 DIB / 位图，而且窗口位置会跳）。
+/// 2. 形态之间用阻尼弹簧插值（略欠阻尼 → Q 弹），内容按形态权重交叉淡入。
+/// 3. 展开态内容的纵向坐标按「当前岛高比例」缩放，展开权重也按高度算 ——
+///    否则内容会在岛还没长高时就淡入，露在圆角矩形外面（1.0 的 bug）。
+/// 4. 渲染走 FramePump，不依赖 WM_PAINT / WM_TIMER。
+/// 5. 圆角由逐像素 alpha 保证，不用 Region（GDI 区域是硬锯齿）。
 /// </summary>
 public sealed class IslandForm : Form
 {
@@ -56,14 +58,19 @@ public sealed class IslandForm : Form
     private const int ULW_ALPHA = 0x2;
     private const int WS_EX_LAYERED = 0x80000;
 
-    // ---- 形态尺寸（逻辑像素，96dpi）----
+    // ---- 形态尺寸（逻辑像素）----
     private const float MIN_W = 132f, MIN_H = 36f;
     private const float CMP_W = 320f, CMP_H = 44f;
-    private const float EXP_W = 420f, EXP_H = 176f;
-    private const float PAD = 28f;          // 窗口四周留给阴影 / 发光的边距
+    private const float LYR_W = 380f, LYR_H = 46f;
+    private const float NOT_W = 320f, NOT_H = 54f;
+    private const float EXP_W = 440f, EXP_H = 232f;
+    private const float PAD = 28f;
     private const int HOVER_DELAY_MS = 300;
+    private const int NOTICE_MS = 2600;
+    private const int FLIP_MS = 420;
+    private const int RIPPLE_MS = 460;
 
-    // ---- 弹簧（质量 = 1）。临界阻尼 = 2*sqrt(STIFF) ≈ 27.6，取 22 → 略欠阻尼，带过冲 ----
+    // ---- 弹簧（质量 = 1）。临界阻尼 ≈ 27.6，取 22 → 略欠阻尼，带过冲 ----
     private const double SPRING_STIFF = 190.0;
     private const double SPRING_DAMP = 22.0;
 
@@ -72,11 +79,12 @@ public sealed class IslandForm : Form
     private double _lastTickMs;
 
     // ---- 配置 ----
-    private string _position = "top";      // top | bottom | topLeft | topRight
-    private string _sizeName = "medium";   // small | medium | large
+    private string _position = "top";
+    private string _sizeName = "medium";
     private bool _hoverExpand = true;
     private bool _clickExpand = true;
     private int _idleSeconds = 5;
+    private uint? _dpiOverride;
 
     // ---- 数据 ----
     private string _title = "";
@@ -84,30 +92,55 @@ public sealed class IslandForm : Form
     private string _time = "00:00";
     private string _total = "--:--";
     private string _lyric = "";
+    private string _lyricNext = "";
+    private string _lyricPrev = "";
     private string _focusText = "";
     private string _mixText = "";
+    private string _loop = "list";
+    private string _quality = "";
     private bool _playing;
     private bool _focusRunning;
+    private bool _liked;
     private double _progress;
+    private double _volume = 0.6;
+
+    // ---- 通知 ----
+    private string _noticeKind = "";
+    private string _noticeTitle = "";
+    private string _noticeSub = "";
+    private long _noticeUntilMs;
+    private double _noticeAlpha;
 
     // ---- 形态 ----
     private double _curW = CMP_W, _curH = CMP_H;
     private double _velW, _velH;
-    private bool _pinned;                  // 点击锁定的展开
+    private bool _pinned;
     private bool _hovering;
     private bool _dragging;
     private long _hoverSinceMs;
     private long _lastActivityMs;
     private long _lastPaintMs;
 
-    // ---- 交互 ----
+    // ---- 互动 ----
     private Point _downPoint;
     private bool _mouseDown;
     private string? _pressed;
+    private string? _hoverHit;
     private Point _dragOrigin;
     private Point _winOrigin;
     private double _seekPreview = -1;
+    private double _volPreview = -1;
+    private readonly List<(float x, float y, long startMs)> _ripples = new();
 
+    // ---- 封面 ----
+    private static readonly HttpClient _imgClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly Dictionary<string, Bitmap> _coverCache = new();
+    private readonly object _coverLock = new();
+    private string _coverUrl = "";
+    private string _loadingUrl = "";
+    private Bitmap? _cover;
+    private Bitmap? _coverPrev;
+    private long _flipStartMs;
     // ---- 渲染 ----
     private Bitmap? _surface;
     private byte[]? _contentPremul;
@@ -122,23 +155,28 @@ public sealed class IslandForm : Form
     private Action? _afterClose;
     private readonly Stopwatch _sw = new();
     private IslandTheme _theme = IslandTheme.Black;
+    private RectangleF _islandRect;
+    private string _lyricShown = "";
 
     // 命中区域（每帧按当前形态更新）
-    private Rectangle _hitPlay, _hitPrev, _hitNext, _hitBack, _hitBar;
-    private bool _hitPlayOn, _hitPrevOn, _hitNextOn, _hitBackOn, _hitBarOn;
+    private Rectangle _hitPlay, _hitPrev, _hitNext, _hitBack, _hitBar, _hitLike, _hitLoop, _hitVol, _hitNoticeBtn;
+    private bool _hitPlayOn, _hitPrevOn, _hitNextOn, _hitBackOn, _hitBarOn, _hitLikeOn, _hitLoopOn, _hitVolOn, _hitNoticeBtnOn;
 
     public event EventHandler? ExpandRequested;      // 回到主界面
     public event EventHandler? PlayPauseRequested;
     public event EventHandler? PrevRequested;
     public event EventHandler? NextRequested;
+    public event EventHandler? LikeRequested;
+    public event EventHandler? LoopRequested;
+    public event EventHandler? NoticeActionRequested; // 通知里的按钮（专注完成 → 开始休息）
     public event Action<double>? SeekRequested;
+    public event Action<double>? VolumeRequested;
 
     public IslandForm()
     {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        // 关键：关掉自动缩放，否则逻辑尺寸会被 DPI 比例再除一次
         AutoScaleMode = AutoScaleMode.None;
         SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
         TopMost = true;
@@ -169,7 +207,6 @@ public sealed class IslandForm : Form
 
     // ====================================================== 对外接口
 
-    /// <summary>应用外观与行为设置。position / size / theme 变更会重新摆放窗口。</summary>
     public void Configure(string position, string size, string theme, bool hoverExpand, bool clickExpand, int idleSeconds)
     {
         var needPlace = _position != position || _sizeName != size;
@@ -194,9 +231,19 @@ public sealed class IslandForm : Form
         Kick();
     }
 
+    /// <summary>宿主把主窗口的 DPI 传进来（岛自己取不可靠：Show 之前 GetDpiForWindow 返回 96）。</summary>
+    public void SetDpi(uint dpi)
+    {
+        if (dpi == 0) return;
+        _dpiOverride = dpi;
+        if (IsHandleCreated) Place();
+    }
+
     public void ApplyState(string title, string sub, bool playing, double progress,
-                           string time, string total, string lyric, string focusText, bool focusRunning, string mixText,
-                           string coverUrl = "")
+                           string time, string total, string lyric, string focusText, bool focusRunning,
+                           string mixText, string coverUrl = "",
+                           string lyricNext = "", string lyricPrev = "", bool liked = false,
+                           string loop = "list", double volume = 0.6, string quality = "")
     {
         var trackChanged = _title != title || _playing != playing;
         _title = title ?? "";
@@ -206,12 +253,18 @@ public sealed class IslandForm : Form
         _time = time ?? "";
         _total = total ?? "";
         _lyric = lyric ?? "";
+        _lyricNext = lyricNext ?? "";
+        _lyricPrev = lyricPrev ?? "";
         _focusText = focusText ?? "";
         _focusRunning = focusRunning;
         _mixText = mixText ?? "";
+        _liked = liked;
+        _loop = loop ?? "list";
+        _volume = Math.Clamp(volume, 0, 1);
+        _quality = quality ?? "";
+
         if (trackChanged)
         {
-            // 切歌 / 播放状态变化：重置闲置计时，别刚切歌就缩成极简
             _lastActivityMs = Environment.TickCount64;
             _contentDirty = true;
         }
@@ -223,94 +276,24 @@ public sealed class IslandForm : Form
         Kick();
     }
 
-    // ---------------- 封面 ----------------
-
-    private static readonly HttpClient _imgClient = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private readonly Dictionary<string, Bitmap> _coverCache = new();
-    private readonly object _coverLock = new();
-    private string _coverUrl = "";
-    private string _loadingUrl = "";
-    private Bitmap? _cover;
-
-    /// <summary>
-    /// 封面下载 + 缓存。下载在后台线程，拿到后回到 UI 线程再换图
-    /// （Render 在 UI 线程跑，不能让后台线程直接改 _cover）。
-    /// </summary>
-    private void LoadCover(string url)
+    /// <summary>临时通知形态（切歌预告 / 专注完成）。</summary>
+    public void ShowNotice(string kind, string title, string sub)
     {
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            _cover = null;
-            _contentDirty = true;
-            Kick();
-            return;
-        }
-
-        lock (_coverLock)
-        {
-            if (_coverCache.TryGetValue(url, out var cached))
-            {
-                _cover = cached;
-                _contentDirty = true;
-                Kick();
-                return;
-            }
-        }
-
-        if (_loadingUrl == url) return;
-        _loadingUrl = url;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                // 网易云 CDN 支持 ?param=宽y高，直接要小图，省流量也省内存
-                var fetch = url;
-                if (fetch.Contains("music.126.net", StringComparison.OrdinalIgnoreCase) &&
-                    !fetch.Contains("param=", StringComparison.OrdinalIgnoreCase))
-                {
-                    fetch += (fetch.Contains('?') ? "&" : "?") + "param=400y400";
-                }
-
-                var bytes = await _imgClient.GetByteArrayAsync(fetch);
-                using var ms = new MemoryStream(bytes);
-                var bmp = new Bitmap(ms);
-                lock (_coverLock)
-                {
-                    // 缓存别无限涨：超过 24 张就丢最早的几张
-                    if (_coverCache.Count >= 24)
-                    {
-                        var drop = _coverCache.Keys.Take(8).ToList();
-                        foreach (var k in drop)
-                        {
-                            if (_coverCache.TryGetValue(k, out var old) && !ReferenceEquals(old, _cover)) old.Dispose();
-                            _coverCache.Remove(k);
-                        }
-                    }
-                    _coverCache[url] = bmp;
-                }
-
-                // 回到 UI 线程换图；期间可能已经切歌了，要再核对一次 URL
-                try
-                {
-                    BeginInvoke(new Action(() =>
-                    {
-                        if (_coverUrl != url) return;
-                        _cover = bmp;
-                        _contentDirty = true;
-                        Kick();
-                    }));
-                }
-                catch { }
-            }
-            catch { /* 封面拿不到就继续用渐变 + 爱心占位 */ }
-            finally { _loadingUrl = ""; }
-        });
+        _noticeKind = kind ?? "";
+        _noticeTitle = title ?? "";
+        _noticeSub = sub ?? "";
+        _noticeUntilMs = Environment.TickCount64 + NOTICE_MS;
+        _lastActivityMs = Environment.TickCount64;
+        _contentDirty = true;
+        Kick();
     }
 
     public void AnimateIn()
     {
         _closing = false;
+        _pinned = false;          // 重新进岛回到默认形态，不继承上次的点击锁定
+        _seekPreview = -1;
+        _volPreview = -1;
         _contentDirty = true;
         _sw.Restart();
         Kick();
@@ -327,7 +310,6 @@ public sealed class IslandForm : Form
 
     // ====================================================== 尺寸与摆放
 
-    /// <summary>逻辑像素 → 物理像素的系数（DPI × 尺寸档位）。</summary>
     private float K
     {
         get
@@ -345,22 +327,6 @@ public sealed class IslandForm : Form
         }
     }
 
-    private uint? _dpiOverride;
-    private RectangleF _islandRect;      // 当前岛在窗口内的矩形（命中判断用）
-
-    /// <summary>
-    /// 由宿主传入主窗口的 DPI。
-    /// 必须这样做：岛窗口在 Show() 之前 GetDpiForWindow 会返回 96，
-    /// 导致窗口尺寸在 476 / 714 物理像素之间来回跳，展开态会被窗口裁掉。
-    /// </summary>
-    public void SetDpi(uint dpi)
-    {
-        if (dpi == 0) return;
-        _dpiOverride = dpi;
-        if (IsHandleCreated) Place();
-    }
-
-    /// <summary>把窗口摆到目标位置（窗口本身是固定尺寸，岛在其内部按锚点变形）。</summary>
     public void Place()
     {
         if (!IsHandleCreated) return;
@@ -387,7 +353,7 @@ public sealed class IslandForm : Form
                 ix = wa.Right - margin - islandW;
                 iy = wa.Y + margin;
                 break;
-            default: // top
+            default:
                 ix = wa.X + (wa.Width - islandW) / 2f;
                 iy = wa.Y + margin;
                 break;
@@ -401,16 +367,20 @@ public sealed class IslandForm : Form
 
     // ====================================================== 形态决策
 
-    private enum Shape { Minimal, Compact, Expanded }
+    private enum Shape { Minimal, Compact, Lyric, Notice, Expanded }
+
+    private bool NoticeActive => Environment.TickCount64 < _noticeUntilMs;
 
     private Shape TargetShape()
     {
         var now = Environment.TickCount64;
+        // 通知优先于点击锁定：专注完成 / 切歌预告不能被展开态吞掉
+        if (NoticeActive) return Shape.Notice;
         if (_pinned) return Shape.Expanded;
         if (_hovering && _hoverExpand && !_dragging && now - _hoverSinceMs >= HOVER_DELAY_MS) return Shape.Expanded;
-        var idle = _idleSeconds > 0 && !_hovering && !_dragging
-                   && now - _lastActivityMs > _idleSeconds * 1000L;
-        return idle ? Shape.Minimal : Shape.Compact;
+        var idle = _idleSeconds > 0 && !_hovering && !_dragging && now - _lastActivityMs > _idleSeconds * 1000L;
+        if (idle) return Shape.Minimal;
+        return string.IsNullOrWhiteSpace(_lyric) ? Shape.Compact : Shape.Lyric;
     }
 
     private void Kick()
@@ -441,8 +411,10 @@ public sealed class IslandForm : Form
         var (tw, th) = target switch
         {
             Shape.Minimal => (MIN_W, MIN_H),
-            Shape.Expanded => (EXP_W, EXP_H),
-            _ => (CMP_W, CMP_H)
+            Shape.Compact => (CMP_W, CMP_H),
+            Shape.Lyric => (LYR_W, LYR_H),
+            Shape.Notice => (NOT_W, NOT_H),
+            _ => (EXP_W, EXP_H)
         };
         var accW = SPRING_STIFF * (tw - _curW) - SPRING_DAMP * _velW;
         var accH = SPRING_STIFF * (th - _curH) - SPRING_DAMP * _velH;
@@ -454,6 +426,11 @@ public sealed class IslandForm : Form
         {
             _curW = tw; _curH = th; _velW = 0; _velH = 0;
         }
+
+        // 通知淡入淡出
+        var noticeTarget = NoticeActive ? 1.0 : 0.0;
+        _noticeAlpha += (noticeTarget - _noticeAlpha) * Math.Min(1, dt * 14);
+        if (Math.Abs(noticeTarget - _noticeAlpha) < 0.01) _noticeAlpha = noticeTarget;
 
         // ---- 入场 / 退场 ----
         double alpha;
@@ -489,9 +466,11 @@ public sealed class IslandForm : Form
         }
 
         var animating = _closing || _sw.IsRunning || morphing || _dragging;
-        // 波形只在播放时动，播放中按 ~60fps 重绘即可
         var waveTick = _playing && nowMs - _lastPaintMs >= 16;
-        var needPaint = animating || _contentDirty || waveTick || _slide != _lastSlide;
+        var rippleActive = _ripples.Count > 0;
+        var flipActive = nowMs - _flipStartMs < FLIP_MS;
+        var needPaint = animating || _contentDirty || waveTick || rippleActive || flipActive
+                        || _slide != _lastSlide || Math.Abs(_noticeAlpha - noticeTarget) > 0.01;
 
         if (needPaint)
         {
@@ -501,7 +480,8 @@ public sealed class IslandForm : Form
             if (w > 0 && h > 0)
             {
                 EnsureSurface(w, h);
-                if (_contentDirty || animating || waveTick)
+                if (_contentDirty || animating || waveTick || rippleActive || flipActive
+                    || Math.Abs(_noticeAlpha - noticeTarget) > 0.01)
                 {
                     using (var g = Graphics.FromImage(_surface!))
                     {
@@ -520,8 +500,7 @@ public sealed class IslandForm : Form
             }
         }
 
-        // ---- 泵的启停：只有需要动画时才跑，静止时省 CPU ----
-        var keepRunning = animating || _playing || _hovering || _closing;
+        var keepRunning = animating || _playing || _hovering || _closing || rippleActive || flipActive || NoticeActive;
         if (keepRunning) Kick();
         else _pump?.Stop();
     }
@@ -627,11 +606,18 @@ public sealed class IslandForm : Form
     private static Color WithAlpha(Color c, double a)
         => Color.FromArgb((int)Math.Clamp(Math.Round(c.A * a), 0, 255), c.R, c.G, c.B);
 
+    /// <summary>错峰淡入：展开态元素按各自延迟依次出现（0..1 的展开进度 → 元素自己的 alpha）。</summary>
+    private static double Stagger(double wExp, int index)
+    {
+        var start = index * 0.12;
+        return Math.Clamp((wExp - start) / 0.5, 0, 1);
+    }
+
     private void PaintContent(Graphics g, int winW, int winH, float k, double nowMs)
     {
         var th = _theme;
 
-        // ---- 岛在窗口内的矩形（按锚点）----
+        // ---- 岛在窗口内的矩形 ----
         var wPx = (float)(_curW * k);
         var hPx = (float)(_curH * k);
         var padPx = PAD * k;
@@ -645,24 +631,27 @@ public sealed class IslandForm : Form
         var island = new RectangleF(ix, iy, wPx, hPx);
         _islandRect = island;
 
-        // ---- 形态权重 ----
-        // 展开态内容是纵向铺开的（进度条 / 歌词 / 徽标都在下面），
-        // 所以展开权重必须看「高度」而不是宽度：宽度涨得比高度快，
-        // 按宽度算会让内容在岛还没长高时就淡入，露在圆角矩形外面。
-        var t1 = Math.Clamp((_curW - MIN_W) / (CMP_W - MIN_W), 0, 1);
-        var t2 = Math.Clamp((_curH - CMP_H) / (EXP_H - CMP_H), 0, 1);
-        var wMin = 1 - t1;
-        var wCmp = t1 * (1 - t2);
-        var wExp = t1 * t2;
+        // ---- 形态权重（四段）----
+        // 展开权重必须看高度：展开态内容是纵向铺开的，按宽度算会超前。
+        var tA = Math.Clamp((_curW - MIN_W) / (CMP_W - MIN_W), 0, 1);   // 极简 → 紧凑
+        var tB = Math.Clamp((_curW - CMP_W) / (LYR_W - CMP_W), 0, 1);   // 紧凑 → 歌词
+        var tC = Math.Clamp((_curH - LYR_H) / (EXP_H - LYR_H), 0, 1);   // 歌词 → 展开
+        var wMin = 1 - tA;
+        var wCmp = tA * (1 - tB);
+        var wLyr = tA * tB * (1 - tC);
+        var wExp = tA * tB * tC;
 
-        // 展开态元素的纵向坐标按当前岛高比例缩放（展开态满高时等于原始坐标），
-        // 这样变形途中它们始终待在岛内，而不是先出现在岛外再被"接住"。
+        // 通知态覆盖紧凑 / 歌词的内容（展开态不受通知影响）
+        var wNot = _noticeAlpha * (1 - wExp);
+        var wCmpN = wCmp * (1 - _noticeAlpha);
+        var wLyrN = wLyr * (1 - _noticeAlpha);
+
         var hRatio = hPx / (EXP_H * k);
         float Y(float yExp) => iy + yExp * k * hRatio;
 
         var radius = hPx < 60 * k ? hPx / 2f : Math.Min(40 * k, hPx / 2f);
 
-        // ---- 外发光（三层，代替模糊阴影，代价极低）----
+        // ---- 外发光 ----
         for (var i = 3; i >= 1; i--)
         {
             var grow = i * 5 * k;
@@ -675,187 +664,324 @@ public sealed class IslandForm : Form
         // ---- 背景 ----
         using (var path = RoundedF(island, radius))
         using (var brush = new SolidBrush(th.Bg))
-        {
             g.FillPath(brush, path);
-        }
         using (var path = RoundedF(RectangleF.Inflate(island, -0.5f, -0.5f), radius))
         using (var pen = new Pen(th.Border, Math.Max(1f, k)))
-        {
             g.DrawPath(pen, path);
-        }
 
-        // ---- 内容全部裁剪到岛圆角矩形内：即使坐标算错也不会画到岛外 ----
+        // ---- 内容全部裁剪到岛圆角矩形内 ----
         var savedClip = g.Clip;
         using (var clipPath = RoundedF(island, radius))
             g.SetClip(clipPath, CombineMode.Replace);
 
-        // ---- 封面（尺寸随形态插值）----
-        var coverSize = (float)Mix(24, 32, 84, wMin, wCmp, wExp) * k;
-        var coverX = ix + (float)Mix(29, 6, 16, wMin, wCmp, wExp) * k;
-        var coverY = iy + (float)Mix(6, 6, 16, wMin, wCmp, wExp) * k;
-        var coverR = (float)Mix(12, 16, 22, wMin, wCmp, wExp) * k;
-        DrawCover(g, new RectangleF(coverX, coverY, coverSize, coverSize), coverR, k);
+        // ---- 封面（圆形，尺寸随形态插值；播放时随节拍呼吸；换图时翻转）----
+        var coverSize = (float)Mix(Mix(24, 32, 32, wMin, wCmpN, wLyrN), 32, 88, 0, 1 - wExp, wExp) * k;
+        if (wNot > 0.01 && wExp < 0.01) coverSize = (float)(coverSize * (1 - wNot) + 0 * wNot);
+        var coverX = ix + (float)Mix(Mix(29, 6, 7, wMin, wCmpN, wLyrN), 7, 16, 0, 1 - wExp, wExp) * k;
+        var coverY = iy + (float)Mix(Mix(6, 6, 7, wMin, wCmpN, wLyrN), 7, 16, 0, 1 - wExp, wExp) * k;
+        var breathe = _playing ? 1f + 0.03f * (float)Math.Sin(nowMs / 1000.0 * 5.2) : 1f;
+        var cs = coverSize * breathe;
+        var coverRect = new RectangleF(coverX - (cs - coverSize) / 2f, coverY - (cs - coverSize) / 2f, cs, cs);
+        DrawCover(g, coverRect, cs / 2f, k, nowMs);
 
-        // ---- 波形（极简 + 紧凑）----
-        var waveA = wMin + wCmp;
+        // ---- 封面可视化环（展开态，播放时缓慢旋转）----
+        if (wExp > 0.02)
+        {
+            var ringA = Stagger(wExp, 0);
+            var cxr = coverRect.X + coverRect.Width / 2f;
+            var cyr = coverRect.Y + coverRect.Height / 2f;
+            var rr_ = coverRect.Width / 2f + 6 * k;
+            var rot = _playing ? nowMs / 1000.0 * 40 : 0;
+            var arcs = new[] { (-70f, 110f, th.Accent), (60f, 90f, Color.FromArgb(255, 160, 150, 255)), (190f, 70f, Color.FromArgb(255, 120, 220, 200)) };
+            foreach (var (a0, sweep, col) in arcs)
+                using (var pen = new Pen(WithAlpha(col, ringA), Math.Max(1.5f, 3 * k)))
+                    g.DrawArc(pen, cxr - rr_, cyr - rr_, rr_ * 2, rr_ * 2, (float)(a0 + rot), sweep);
+        }
+
+        // ---- 波形（极简 / 紧凑 / 歌词）----
+        var waveA = wMin + wCmpN + wLyrN;
         if (waveA > 0.02)
         {
-            var waveX = ix + (float)Mix(73, 212, 212, wMin, wCmp, wExp) * k;
-            var waveY = iy + (float)Mix(18, 22, 22, wMin, wCmp, wExp) * k;
-            var waveH = (float)Mix(14, 16, 16, wMin, wCmp, wExp) * k;
+            var waveX = ix + (float)Mix(Mix(73, 212, 332, wMin, wCmpN, wLyrN), 332, 332, 0, 1 - wExp, wExp) * k;
+            var waveY = iy + (float)Mix(Mix(18, 22, 23, wMin, wCmpN, wLyrN), 23, 23, 0, 1 - wExp, wExp) * k;
+            var waveH = (float)Mix(Mix(14, 16, 16, wMin, wCmpN, wLyrN), 16, 16, 0, 1 - wExp, wExp) * k;
             DrawWave(g, waveX, waveY, waveH, k, WithAlpha(th.Accent, waveA), nowMs);
         }
 
         // ---- 歌名 / 歌手（紧凑 + 展开）----
-        var textA = wCmp + wExp;
+        var textA = wCmpN + wExp;
         if (textA > 0.02)
         {
-            var tx = ix + (float)Mix(46, 46, 114, wMin, wCmp, wExp) * k;
-            var ty1 = iy + (float)Mix(10, 10, 20, wMin, wCmp, wExp) * k;
-            var ty2 = iy + (float)Mix(26, 26, 42, wMin, wCmp, wExp) * k;
-            var titleSize = t2 > 0.5 ? 16f : 12f;
-            var subSize = t2 > 0.5 ? 11f : 10f;
-            // 紧凑态文字右边界要停在波形左侧（波形从 x=212 起），留 8px 间隙；
-            // 之前按 CMP_W-46-80=194 算，文字能占到 x=240，和波形叠在一起。
-            // 展开态文字右边没有东西（按钮在第二行），可以一直用到右边距。
-            var maxTextW = (float)Mix(158, 158, EXP_W - 114 - 16, wMin, wCmp, wExp) * k;
+            var a0 = Stagger(wExp, 0);
+            var tx = ix + (float)Mix(46, 46, 118, wCmpN, 0, wExp) * k;
+            var ty1 = iy + (float)Mix(10, 10, 26, wCmpN, 0, wExp) * k;
+            var ty2 = iy + (float)Mix(26, 26, 47, wCmpN, 0, wExp) * k;
+            var titleSize = wExp > 0.5 ? 16f : 12f;
+            var subSize = wExp > 0.5 ? 11f : 10f;
+            var maxTextW = (float)Mix(158, 158, EXP_W - 118 - 16, wCmpN, 0, wExp) * k;
             DrawTextClipped(g, string.IsNullOrWhiteSpace(_title) ? "未播放" : _title, titleSize, true,
-                new RectangleF(tx, ty1 - 4 * k, maxTextW, (titleSize + 8) * k), WithAlpha(th.Text, textA));
+                new RectangleF(tx, ty1 - 4 * k, maxTextW, (titleSize + 8) * k), WithAlpha(th.Text, textA * a0));
             DrawTextClipped(g, _sub, subSize, false,
-                new RectangleF(tx, ty2 - 3 * k, maxTextW, (subSize + 6) * k), WithAlpha(th.Sub, textA));
+                new RectangleF(tx, ty2 - 3 * k, maxTextW, (subSize + 6) * k), WithAlpha(th.Sub, textA * a0));
+        }
+
+        // ---- 歌词态：当前行 + 下一行 ----
+        if (wLyrN > 0.02)
+        {
+            var lx = ix + 48 * k;
+            var lw = (LYR_W - 48 - 62) * k;
+            DrawTextClipped(g, _lyric, 12f, true,
+                new RectangleF(lx, iy + 9 * k, lw, 18 * k), WithAlpha(th.Text, wLyrN));
+            DrawTextClipped(g, _lyricNext, 10f, false,
+                new RectangleF(lx, iy + 25 * k, lw, 15 * k), WithAlpha(th.Sub, wLyrN * 0.85));
         }
 
         // ---- 下一首（紧凑 + 展开）----
-        var nextA = wCmp + wExp;
+        var nextA = wCmpN + wExp;
         if (nextA > 0.02)
         {
-            var nx = ix + (float)Mix(CMP_W - 22, CMP_W - 22, EXP_W - 16 - 50, wMin, wCmp, wExp) * k;
-            // 紧凑态在岛中部，展开态要跟播放键同一行（rowY 随岛高缩放），按展开权重混合
+            var nx = ix + (float)Mix(CMP_W - 22, CMP_W - 22, EXP_W - 16 - 86, wCmpN, 0, wExp) * k;
             var nyCmp = iy + 22 * k;
-            var ny = (float)(nyCmp * (1 - wExp) + Y(82) * wExp);
-            DrawGlyph(g, "next", nx, ny, 16 * k, WithAlpha(th.Text, nextA));
-            _hitNext = new Rectangle((int)(nx - 16 * k), (int)(ny - 16 * k), (int)(32 * k), (int)(32 * k));
+            var ny = (float)(nyCmp * (1 - wExp) + Y(104) * wExp);
+            var s = HoverScale("next");
+            DrawGlyph(g, "next", nx, ny, 16 * k * s, WithAlpha(th.Text, nextA));
+            _hitNext = HitBox(nx, ny, 32 * k);
             _hitNextOn = nextA > 0.5;
         }
         else _hitNextOn = false;
 
-        // ---- 展开态专属：上一首 / 播放 / 返回 / 徽标 / 进度 / 歌词 ----
-        _hitPrevOn = _hitPlayOn = _hitBackOn = _hitBarOn = false;
+        // ---- 通知态 ----
+        _hitNoticeBtnOn = false;
+        if (wNot > 0.02)
+        {
+            var a = wNot;
+            rr(g, ix + 12 * k, iy + 11 * k, 32 * k, 32 * k, 16 * k, WithAlpha(th.ChipBg, a));
+            DrawGlyph(g, _noticeKind == "focus" ? "timer" : "next", ix + 28 * k, iy + 27 * k, 15 * k, WithAlpha(th.Accent, a));
+            DrawTextClipped(g, _noticeSub, 10f, false,
+                new RectangleF(ix + 56 * k, iy + 12 * k, (NOT_W - 56 - 90) * k, 15 * k), WithAlpha(th.Sub, a));
+            DrawTextClipped(g, _noticeTitle, 12f, true,
+                new RectangleF(ix + 56 * k, iy + 27 * k, (NOT_W - 56 - 90) * k, 19 * k), WithAlpha(th.Text, a));
+
+            if (_noticeKind == "focus")
+            {
+                var bx = ix + (NOT_W - 66) * k;
+                rr(g, bx, iy + 15 * k, 52 * k, 24 * k, 12 * k, WithAlpha(th.Accent, a));
+                DrawTextClipped(g, "开始", 10f, true,
+                    new RectangleF(bx, iy + 15 * k, 52 * k, 24 * k), WithAlpha(th.PlayFg, a), center: true);
+                _hitNoticeBtn = new Rectangle((int)bx, (int)(iy + 15 * k), (int)(52 * k), (int)(24 * k));
+                _hitNoticeBtnOn = a > 0.5;
+            }
+        }
+
+        // ---- 展开态专属 ----
+        _hitPrevOn = _hitPlayOn = _hitBackOn = _hitBarOn = _hitLikeOn = _hitLoopOn = _hitVolOn = false;
         if (wExp > 0.02)
         {
-            var a = wExp;
-            var rowY = Y(82);
+            var a1 = Stagger(wExp, 1);
+            var a2 = Stagger(wExp, 2);
+            var a3 = Stagger(wExp, 3);
+            var rowY = Y(104);
             var bx = ix + (EXP_W - 16) * k;
 
-            // 返回主界面
-            DrawGlyph(g, "back", bx - 14 * k, rowY, 15 * k, WithAlpha(th.Sub, a));
-            _hitBack = new Rectangle((int)(bx - 30 * k), (int)(rowY - 16 * k), (int)(32 * k), (int)(32 * k));
-            _hitBackOn = a > 0.5;
+            // 音质徽标
+            if (!string.IsNullOrEmpty(_quality))
+                DrawChip(g, ix + 118 * k, Y(70), _quality, "note", k, WithAlpha(th.ChipBg, a1), WithAlpha(th.ChipFg, a1));
 
-            // 播放键（圆形）
-            var playR = 19 * k;
-            var playX = bx - 86 * k;
-            using (var b = new SolidBrush(WithAlpha(th.PlayBg, a)))
+            // 返回主界面
+            var sBack = HoverScale("back");
+            DrawGlyph(g, "back", bx - 14 * k, rowY, 15 * k * sBack, WithAlpha(th.Sub, a1));
+            _hitBack = HitBox(bx - 14 * k, rowY, 32 * k);
+            _hitBackOn = a1 > 0.5;
+
+            // 循环模式
+            var sLoop = HoverScale("loop");
+            DrawGlyph(g, _loop == "shuffle" ? "shuffle" : (_loop == "one" ? "repeat1" : "repeat"),
+                bx - 50 * k, rowY, 15 * k * sLoop, WithAlpha(_loop == "list" ? th.Sub : th.Accent, a1));
+            _hitLoop = HitBox(bx - 50 * k, rowY, 32 * k);
+            _hitLoopOn = a1 > 0.5;
+
+            // 下一首
+            var sNext = HoverScale("next2");
+            DrawGlyph(g, "next", bx - 86 * k, rowY, 16 * k * sNext, WithAlpha(th.Text, a1));
+
+            // 播放键
+            var playR = 19 * k * HoverScale("play");
+            var playX = bx - 122 * k;
+            using (var b = new SolidBrush(WithAlpha(th.PlayBg, a1)))
                 g.FillEllipse(b, playX - playR, rowY - playR, playR * 2, playR * 2);
-            DrawGlyph(g, _playing ? "pause" : "play", playX, rowY, 16 * k, WithAlpha(th.PlayFg, a));
-            _hitPlay = new Rectangle((int)(playX - 22 * k), (int)(rowY - 22 * k), (int)(44 * k), (int)(44 * k));
-            _hitPlayOn = a > 0.5;
+            DrawGlyph(g, _playing ? "pause" : "play", playX, rowY, 16 * k, WithAlpha(th.PlayFg, a1));
+            _hitPlay = HitBox(playX, rowY, 44 * k);
+            _hitPlayOn = a1 > 0.5;
 
             // 上一首
-            var prevX = bx - 122 * k;
-            DrawGlyph(g, "prev", prevX, rowY, 16 * k, WithAlpha(th.Text, a));
-            _hitPrev = new Rectangle((int)(prevX - 16 * k), (int)(rowY - 16 * k), (int)(32 * k), (int)(32 * k));
-            _hitPrevOn = a > 0.5;
+            var sPrev = HoverScale("prev");
+            DrawGlyph(g, "prev", bx - 158 * k, rowY, 16 * k * sPrev, WithAlpha(th.Text, a1));
+            _hitPrev = HitBox(bx - 158 * k, rowY, 32 * k);
+            _hitPrevOn = a1 > 0.5;
 
-            // 徽标：专注计时 / 环境混音
-            var chipX = ix + 114 * k;
+            // 喜欢
+            var sLike = HoverScale("like");
+            DrawHeart(g, bx - 198 * k, rowY, 17 * k * sLike, WithAlpha(_liked ? th.Accent : th.Sub, a1), _liked);
+            _hitLike = HitBox(bx - 198 * k, rowY, 32 * k);
+            _hitLikeOn = a1 > 0.5;
+
+            // 专注 / 混音徽标
+            var chipX = ix + 118 * k;
+            var chipY = Y(70);
+            if (!string.IsNullOrEmpty(_quality)) chipX += (float)((20 + _quality.Length * 7.2 + 24) * k) + 6 * k;
             if (!string.IsNullOrEmpty(_focusText))
-            {
-                chipX = DrawChip(g, chipX, rowY, _focusText, "timer", k, WithAlpha(th.ChipBg, a), WithAlpha(th.ChipFg, a)) + 6 * k;
-            }
+                chipX = DrawChip(g, chipX, chipY, _focusText, "timer", k, WithAlpha(th.ChipBg, a1), WithAlpha(th.ChipFg, a1)) + 6 * k;
             if (!string.IsNullOrEmpty(_mixText))
-            {
-                DrawChip(g, chipX, rowY, _mixText, "rain", k, WithAlpha(th.ChipBg, a), WithAlpha(th.ChipFg, a));
-            }
+                DrawChip(g, chipX, chipY, _mixText, "rain", k, WithAlpha(th.ChipBg, a1), WithAlpha(th.ChipFg, a1));
 
-            // 进度条
+            // 进度条（悬停加粗）
             var barX = ix + 16 * k;
             var barW = (EXP_W - 32) * k;
-            var barY = Y(118);
-            var barH = Math.Max(2f, 4 * k);
+            var barY = Y(132);
+            var barH = Math.Max(2f, (_hoverHit == "bar" || _pressed == "bar" ? 6f : 4f) * k);
             var shown = _seekPreview >= 0 ? _seekPreview : _progress;
-            using (var b = new SolidBrush(WithAlpha(th.Track, a)))
+            using (var b = new SolidBrush(WithAlpha(th.Track, a2)))
                 g.FillRoundedRect(b, new RectangleF(barX, barY, barW, barH), barH / 2f);
-            using (var b = new SolidBrush(WithAlpha(th.Accent, a)))
+            using (var b = new SolidBrush(WithAlpha(th.Accent, a2)))
                 g.FillRoundedRect(b, new RectangleF(barX, barY, (float)(barW * shown), barH), barH / 2f);
-            var knobR = 5 * k;
-            using (var b = new SolidBrush(WithAlpha(th.Accent, a)))
-                g.FillEllipse(b, barX + (float)(barW * shown) - knobR, barY + barH / 2f - knobR, knobR * 2, knobR * 2);
+            var knobR = (_hoverHit == "bar" || _pressed == "bar" ? 7f : 5f) * k;
+            var knobX = barX + (float)(barW * shown);
+            using (var b = new SolidBrush(WithAlpha(th.Accent, a2)))
+                g.FillEllipse(b, knobX - knobR, barY + barH / 2f - knobR, knobR * 2, knobR * 2);
             _hitBar = new Rectangle((int)(barX - 4 * k), (int)(barY - 10 * k), (int)(barW + 8 * k), (int)(barH + 20 * k));
-            _hitBarOn = a > 0.5;
+            _hitBarOn = a2 > 0.5;
+
+            // 拖动时的时间气泡
+            if (_seekPreview >= 0 && _pressed == "bar")
+            {
+                var secs = _seekPreview * ParseTotalSeconds(_total);
+                var label = $"{(int)(secs / 60):00}:{(int)(secs % 60):00}";
+                var bw = 52 * k;
+                var bxh = knobX - bw / 2f;
+                rr(g, bxh, barY - 30 * k, bw, 20 * k, 9 * k, WithAlpha(th.Accent, 1));
+                DrawTextClipped(g, label, 10f, true,
+                    new RectangleF(bxh, barY - 30 * k, bw, 20 * k), WithAlpha(th.PlayFg, 1), center: true);
+            }
 
             // 时间
             using (var f = new Font("Microsoft YaHei UI", 7.5f * k / 1.5f, GraphicsUnit.Point))
-            using (var b = new SolidBrush(WithAlpha(th.Sub, a)))
+            using (var b = new SolidBrush(WithAlpha(th.Sub, a2)))
             {
                 g.DrawString(_time, f, b, barX, barY + 9 * k);
                 var tw = g.MeasureString(_total, f).Width;
                 g.DrawString(_total, f, b, barX + barW - tw, barY + 9 * k);
             }
 
-            // 歌词
-            if (!string.IsNullOrWhiteSpace(_lyric))
+            // 三行歌词（用中心对齐 + 固定行高，避免上下行和当前行挤在一起）
+            var ly = Y(180);
+            var lw2 = (EXP_W - 32) * k;
+            DrawTextClipped(g, _lyricPrev, 10f, false,
+                new RectangleF(ix + 16 * k, ly - 26 * k, lw2, 15 * k), WithAlpha(th.Sub, a3 * 0.55), center: true);
+            DrawTextClipped(g, _lyric, 12f, true,
+                new RectangleF(ix + 16 * k, ly - 10 * k, lw2, 20 * k), WithAlpha(th.Text, a3), center: true);
+            DrawTextClipped(g, _lyricNext, 10f, false,
+                new RectangleF(ix + 16 * k, ly + 10 * k, lw2, 15 * k), WithAlpha(th.Sub, a3 * 0.55), center: true);
+
+            // 音量条
+            var vy = Y(EXP_H - 18);
+            var volShown = _volPreview >= 0 ? _volPreview : _volume;
+            var sVol = HoverScale("vol");
+            DrawGlyph(g, "volume", ix + 24 * k, vy, 13 * k * sVol, WithAlpha(th.Sub, a3));
+            var vx = ix + 42 * k;
+            var vw = (EXP_W - 42 - 60) * k;
+            using (var b = new SolidBrush(WithAlpha(th.Track, a3)))
+                g.FillRoundedRect(b, new RectangleF(vx, vy - 1.5f * k, vw, 3 * k), 1.5f * k);
+            using (var b = new SolidBrush(WithAlpha(th.Accent, a3)))
+                g.FillRoundedRect(b, new RectangleF(vx, vy - 1.5f * k, (float)(vw * volShown), 3 * k), 1.5f * k);
+            if (_hoverHit == "vol" || _pressed == "vol")
             {
-                using var f = new Font("Microsoft YaHei UI", 8.2f * k / 1.5f, GraphicsUnit.Point);
-                using var b = new SolidBrush(WithAlpha(th.Sub, a));
-                var size = g.MeasureString(_lyric, f);
-                var maxW = barW;
-                if (size.Width > maxW)
-                {
-                    // 超长歌词截断加省略号
-                    var cut = _lyric;
-                    while (cut.Length > 2 && g.MeasureString(cut + "…", f).Width > maxW) cut = cut[..^1];
-                    _lyricShown = cut + "…";
-                    size = g.MeasureString(_lyricShown, f);
-                }
-                else _lyricShown = _lyric;
-                g.DrawString(_lyricShown, f, b, ix + island.Width / 2f - size.Width / 2f, Y(EXP_H - 30));
+                var vr = 5 * k;
+                using (var b = new SolidBrush(WithAlpha(th.Accent, a3)))
+                    g.FillEllipse(b, vx + (float)(vw * volShown) - vr, vy - vr, vr * 2, vr * 2);
+            }
+            using (var f = new Font("Microsoft YaHei UI", 7.5f * k / 1.5f, GraphicsUnit.Point))
+            using (var b = new SolidBrush(WithAlpha(th.Sub, a3)))
+                g.DrawString(((int)Math.Round(volShown * 100)).ToString(), f, b, ix + (EXP_W - 16) * k - 18 * k, vy - 7 * k);
+            _hitVol = new Rectangle((int)(vx - 4 * k), (int)(vy - 10 * k), (int)(vw + 8 * k), (int)(20 * k));
+            _hitVolOn = a3 > 0.5;
+        }
+
+        // ---- 点击涟漪 ----
+        if (_ripples.Count > 0)
+        {
+            var now = Environment.TickCount64;
+            for (var i = _ripples.Count - 1; i >= 0; i--)
+            {
+                var (rx, ry, start) = _ripples[i];
+                var t = (now - start) / (double)RIPPLE_MS;
+                if (t >= 1) { _ripples.RemoveAt(i); continue; }
+                var rad = (float)((8 + 26 * EaseOutCubic(t)) * k);
+                var al = (1 - t) * 0.9;
+                using var pen = new Pen(WithAlpha(th.Accent, al), Math.Max(1f, 2 * k));
+                g.DrawEllipse(pen, rx - rad, ry - rad, rad * 2, rad * 2);
             }
         }
 
-        // 恢复裁剪（内容之外的发光 / 背景不受影响）
         g.Clip = savedClip;
     }
 
-    private string _lyricShown = "";
+    private static double EaseOutCubic(double t) => 1 - Math.Pow(1 - t, 3);
 
-    private void DrawCover(Graphics g, RectangleF r, float radius, float k)
+    private float HoverScale(string id) => _hoverHit == id ? 1.08f : 1f;
+
+    private static Rectangle HitBox(float cx, float cy, float size)
+        => new((int)(cx - size / 2f), (int)(cy - size / 2f), (int)size, (int)size);
+
+    private static double ParseTotalSeconds(string total)
+    {
+        if (string.IsNullOrEmpty(total)) return 0;
+        var parts = total.Split(':');
+        if (parts.Length != 2) return 0;
+        return int.TryParse(parts[0], out var m) && int.TryParse(parts[1], out var s) ? m * 60 + s : 0;
+    }
+
+    private static void rr(Graphics g, float x, float y, float w, float h, float r, Color fill)
+    {
+        using var b = new SolidBrush(fill);
+        g.FillRoundedRect(b, new RectangleF(x, y, w, h), r);
+    }
+
+    private void DrawCover(Graphics g, RectangleF r, float radius, float k, double nowMs)
     {
         using var path = RoundedF(r, radius);
         var img = _cover;
+        var flipT = (nowMs - _flipStartMs) / (double)FLIP_MS;
+        var flipping = flipT >= 0 && flipT < 1;
+        if (flipping && flipT >= 0.5) img = _cover;
+
         if (img != null && img.Width > 0 && img.Height > 0)
         {
-            // 真实封面：按 cover 方式等比裁剪填满圆角框
             var clip = g.Clip;
             g.SetClip(path, CombineMode.Replace);
-            var scale = Math.Max(r.Width / img.Width, r.Height / img.Height);
-            var dw = img.Width * scale;
-            var dh = img.Height * scale;
-            g.DrawImage(img, new RectangleF(r.X + (r.Width - dw) / 2f, r.Y + (r.Height - dh) / 2f, dw, dh));
+            var sx = flipping ? (float)Math.Abs(Math.Cos(Math.PI * flipT)) : 1f;
+            if (sx < 0.04f) sx = 0.04f;
+            var dw = r.Width * sx;
+            var dx = r.X + (r.Width - dw) / 2f;
+            var scale = Math.Max(dw / img.Width, r.Height / img.Height);
+            var sw = img.Width * scale;
+            var sh = img.Height * scale;
+            g.DrawImage(img, new RectangleF(dx + (dw - sw) / 2f, r.Y + (r.Height - sh) / 2f, sw, sh));
             g.Clip = clip;
-            // 轻微高光，和占位封面保持一致的质感
             using var sheen = new LinearGradientBrush(r,
                 Color.FromArgb(46, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f);
             g.FillPath(sheen, path);
             return;
         }
 
+        // 占位：渐变 + 白色爱心
         using (var brush = new LinearGradientBrush(r, Color.FromArgb(255, 150, 178), Color.FromArgb(255, 196, 214), 60f))
             g.FillPath(brush, path);
-        // 白色爱心（AMS 品牌）：心形整体宽度取封面的 0.46，之前直接用封面边长会撑满并被裁
-        var s = Math.Min(r.Width, r.Height) * 0.46f;
-        var cx = r.X + r.Width / 2f;
-        var cy = r.Y + r.Height / 2f;
+        DrawHeart(g, r.X + r.Width / 2f, r.Y + r.Height / 2f, Math.Min(r.Width, r.Height) * 0.46f,
+            Color.FromArgb(235, 255, 255, 255), true);
+    }
+
+    private static void DrawHeart(Graphics g, float cx, float cy, float s, Color color, bool filled)
+    {
         var rad = s * 0.29f;
         using var heart = new GraphicsPath { FillMode = FillMode.Winding };
         heart.AddEllipse(cx - s * 0.5f, cy - s * 0.42f, 2 * rad, 2 * rad);
@@ -866,8 +992,16 @@ public sealed class IslandForm : Form
             new PointF(cx + s * 0.5f - 0.06f * s, cy - s * 0.14f),
             new PointF(cx, cy + s * 0.46f)
         });
-        using var white = new SolidBrush(Color.FromArgb(235, 255, 255, 255));
-        g.FillPath(white, heart);
+        if (filled)
+        {
+            using var b = new SolidBrush(color);
+            g.FillPath(b, heart);
+        }
+        else
+        {
+            using var pen = new Pen(color, Math.Max(1f, s * 0.1f));
+            g.DrawPath(pen, heart);
+        }
     }
 
     private void DrawWave(Graphics g, float x, float y, float h, float k, Color color, double nowMs)
@@ -890,12 +1024,21 @@ public sealed class IslandForm : Form
         }
     }
 
-    private void DrawTextClipped(Graphics g, string s, float size, bool bold, RectangleF r, Color color)
+    private void DrawTextClipped(Graphics g, string s, float size, bool bold, RectangleF r, Color color, bool center = false)
     {
         if (string.IsNullOrEmpty(s)) return;
         using var f = new Font("Microsoft YaHei UI", size * 0.75f, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
         using var b = new SolidBrush(color);
-        var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        var sf = new StringFormat
+        {
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        if (center)
+        {
+            sf.Alignment = StringAlignment.Center;
+            sf.LineAlignment = StringAlignment.Center;
+        }
         g.DrawString(s, f, b, r, sf);
     }
 
@@ -954,7 +1097,7 @@ public sealed class IslandForm : Form
                     new PointF(cx - h * 0.05f, cy - h * 0.75f), new PointF(cx + h * 0.9f, cy), new PointF(cx - h * 0.05f, cy + h * 0.75f)
                 });
                 break;
-            case "back":   // 房子：回到主界面
+            case "back":
                 g.FillPolygon(brush, new[]
                 {
                     new PointF(cx, cy - h * 0.85f), new PointF(cx - h * 0.9f, cy - h * 0.05f), new PointF(cx + h * 0.9f, cy - h * 0.05f)
@@ -969,6 +1112,44 @@ public sealed class IslandForm : Form
             case "rain":
                 foreach (var (dx, dy) in new[] { (-0.45f, -0.3f), (0.1f, -0.55f), (0.5f, 0.05f) })
                     g.DrawLine(pen, cx + h * dx, cy + h * dy, cx + h * (dx - 0.22f), cy + h * (dy + 0.5f));
+                break;
+            case "note":
+                g.FillEllipse(brush, cx - h * 0.75f, cy + h * 0.15f, h * 0.7f, h * 0.7f);
+                g.DrawLine(pen, cx - h * 0.12f, cy + h * 0.5f, cx - h * 0.12f, cy - h * 0.85f);
+                g.DrawLine(pen, cx - h * 0.12f, cy - h * 0.85f, cx + h * 0.7f, cy - h * 0.55f);
+                break;
+            case "volume":
+                g.FillPolygon(brush, new[]
+                {
+                    new PointF(cx - h * 0.85f, cy - h * 0.3f), new PointF(cx - h * 0.4f, cy - h * 0.3f),
+                    new PointF(cx + h * 0.05f, cy - h * 0.75f), new PointF(cx + h * 0.05f, cy + h * 0.75f),
+                    new PointF(cx - h * 0.4f, cy + h * 0.3f), new PointF(cx - h * 0.85f, cy + h * 0.3f)
+                });
+                g.DrawArc(pen, cx + h * 0.1f, cy - h * 0.55f, h * 0.85f, h * 1.1f, -55, 110);
+                g.DrawArc(pen, cx + h * 0.35f, cy - h * 0.95f, h * 1.15f, h * 1.9f, -50, 100);
+                break;
+            case "repeat":
+            case "repeat1":
+                g.DrawArc(pen, cx - h * 0.8f, cy - h * 0.6f, 1.6f * h, 1.2f * h, 200, 320);
+                g.FillPolygon(brush, new[]
+                {
+                    new PointF(cx + h * 0.45f, cy - h * 0.85f), new PointF(cx + h * 0.95f, cy - h * 0.4f), new PointF(cx + h * 0.35f, cy - h * 0.3f)
+                });
+                if (kind == "repeat1")
+                    g.DrawString("1", new Font("Microsoft YaHei UI", size * 0.42f, FontStyle.Bold, GraphicsUnit.Point),
+                        brush, cx - h * 0.28f, cy - h * 0.42f);
+                break;
+            case "shuffle":
+                g.DrawLine(pen, cx - h * 0.8f, cy - h * 0.5f, cx + h * 0.8f, cy + h * 0.5f);
+                g.DrawLine(pen, cx - h * 0.8f, cy + h * 0.5f, cx + h * 0.8f, cy - h * 0.5f);
+                g.FillPolygon(brush, new[]
+                {
+                    new PointF(cx + h * 0.5f, cy - h * 0.75f), new PointF(cx + h * 0.95f, cy - h * 0.5f), new PointF(cx + h * 0.5f, cy - h * 0.25f)
+                });
+                g.FillPolygon(brush, new[]
+                {
+                    new PointF(cx + h * 0.5f, cy + h * 0.25f), new PointF(cx + h * 0.95f, cy + h * 0.5f), new PointF(cx + h * 0.5f, cy + h * 0.75f)
+                });
                 break;
         }
     }
@@ -985,12 +1166,91 @@ public sealed class IslandForm : Form
         return p;
     }
 
+    // ====================================================== 封面下载
+
+    private void LoadCover(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            _coverPrev = _cover;
+            _cover = null;
+            _flipStartMs = (long)_clock.Elapsed.TotalMilliseconds;
+            _contentDirty = true;
+            Kick();
+            return;
+        }
+
+        lock (_coverLock)
+        {
+            if (_coverCache.TryGetValue(url, out var cached))
+            {
+                SwapCover(cached);
+                return;
+            }
+        }
+
+        if (_loadingUrl == url) return;
+        _loadingUrl = url;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var fetch = url;
+                if (fetch.Contains("music.126.net", StringComparison.OrdinalIgnoreCase) &&
+                    !fetch.Contains("param=", StringComparison.OrdinalIgnoreCase))
+                {
+                    fetch += (fetch.Contains('?') ? "&" : "?") + "param=400y400";
+                }
+
+                var bytes = await _imgClient.GetByteArrayAsync(fetch);
+                using var ms = new MemoryStream(bytes);
+                var bmp = new Bitmap(ms);
+                lock (_coverLock)
+                {
+                    if (_coverCache.Count >= 24)
+                    {
+                        var drop = _coverCache.Keys.Take(8).ToList();
+                        foreach (var k in drop)
+                        {
+                            if (_coverCache.TryGetValue(k, out var old) && !ReferenceEquals(old, _cover)) old.Dispose();
+                            _coverCache.Remove(k);
+                        }
+                    }
+                    _coverCache[url] = bmp;
+                }
+
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (_coverUrl != url) return;
+                        SwapCover(bmp);
+                    }));
+                }
+                catch { }
+            }
+            catch { }
+            finally { _loadingUrl = ""; }
+        });
+    }
+
+    /// <summary>换封面：旧图翻转到新图。</summary>
+    private void SwapCover(Bitmap bmp)
+    {
+        if (ReferenceEquals(bmp, _cover)) return;
+        _coverPrev = _cover;
+        _cover = bmp;
+        _flipStartMs = (long)_clock.Elapsed.TotalMilliseconds;
+        _contentDirty = true;
+        Kick();
+    }
+
     // ====================================================== 交互
 
     protected override void OnMouseEnter(EventArgs e)
     {
         base.OnMouseEnter(e);
-        // 注意：窗口比岛大一圈（四周留白 + 岛下方空白），真正进入岛矩形才算悬停
         _hovering = _islandRect.Contains(PointToClient(Cursor.Position));
         if (_hovering) _hoverSinceMs = Environment.TickCount64;
         _lastActivityMs = Environment.TickCount64;
@@ -1001,8 +1261,11 @@ public sealed class IslandForm : Form
     {
         base.OnMouseLeave(e);
         _hovering = false;
+        _hoverHit = null;
         _lastActivityMs = Environment.TickCount64;
         _seekPreview = -1;
+        _volPreview = -1;
+        _contentDirty = true;
         Kick();
     }
 
@@ -1010,19 +1273,6 @@ public sealed class IslandForm : Form
     {
         base.OnMouseMove(e);
         _lastActivityMs = Environment.TickCount64;
-
-        var inside = _islandRect.Contains(e.Location);
-        if (inside && !_hovering)
-        {
-            _hovering = true;
-            _hoverSinceMs = Environment.TickCount64;
-            Kick();
-        }
-        else if (!inside && _hovering && !_mouseDown)
-        {
-            _hovering = false;
-            Kick();
-        }
 
         if (_mouseDown && !_dragging)
         {
@@ -1045,12 +1295,38 @@ public sealed class IslandForm : Form
             return;
         }
 
-        // 展开态：拖进度条预览
+        // 悬停命中（按钮放大 / 进度条加粗）
+        var hit = HitAt(e.Location);
+        if (hit != _hoverHit)
+        {
+            _hoverHit = hit;
+            _contentDirty = true;
+        }
+
         if (_mouseDown && _pressed == "bar" && _hitBarOn)
         {
             _seekPreview = Math.Clamp((e.X - _hitBar.X - 4 * K) / (float)Math.Max(1, _hitBar.Width - 8 * K), 0, 1);
             Kick();
         }
+        else if (_mouseDown && _pressed == "vol" && _hitVolOn)
+        {
+            _volPreview = Math.Clamp((e.X - _hitVol.X - 4 * K) / (float)Math.Max(1, _hitVol.Width - 8 * K), 0, 1);
+            Kick();
+        }
+    }
+
+    private string? HitAt(Point p)
+    {
+        if (_hitPlayOn && _hitPlay.Contains(p)) return "play";
+        if (_hitPrevOn && _hitPrev.Contains(p)) return "prev";
+        if (_hitNextOn && _hitNext.Contains(p)) return "next";
+        if (_hitBackOn && _hitBack.Contains(p)) return "back";
+        if (_hitLikeOn && _hitLike.Contains(p)) return "like";
+        if (_hitLoopOn && _hitLoop.Contains(p)) return "loop";
+        if (_hitBarOn && _hitBar.Contains(p)) return "bar";
+        if (_hitVolOn && _hitVol.Contains(p)) return "vol";
+        if (_hitNoticeBtnOn && _hitNoticeBtn.Contains(p)) return "notice";
+        return null;
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -1061,16 +1337,11 @@ public sealed class IslandForm : Form
         _downPoint = e.Location;
         _lastActivityMs = Environment.TickCount64;
 
-        _pressed = null;
-        if (_hitPlayOn && _hitPlay.Contains(e.Location)) _pressed = "play";
-        else if (_hitPrevOn && _hitPrev.Contains(e.Location)) _pressed = "prev";
-        else if (_hitNextOn && _hitNext.Contains(e.Location)) _pressed = "next";
-        else if (_hitBackOn && _hitBack.Contains(e.Location)) _pressed = "back";
-        else if (_hitBarOn && _hitBar.Contains(e.Location))
-        {
-            _pressed = "bar";
+        _pressed = HitAt(e.Location);
+        if (_pressed == "bar")
             _seekPreview = Math.Clamp((e.X - _hitBar.X - 4 * K) / (float)Math.Max(1, _hitBar.Width - 8 * K), 0, 1);
-        }
+        else if (_pressed == "vol")
+            _volPreview = Math.Clamp((e.X - _hitVol.X - 4 * K) / (float)Math.Max(1, _hitVol.Width - 8 * K), 0, 1);
         Kick();
     }
 
@@ -1085,18 +1356,28 @@ public sealed class IslandForm : Form
 
         if (wasDragging) { _pressed = null; Kick(); return; }
 
+        // 点击涟漪：任何一次有效点击都扩散一圈
+        if (_pressed != null || _islandRect.Contains(e.Location))
+            _ripples.Add((e.X, e.Y, Environment.TickCount64));
+
         switch (_pressed)
         {
             case "play": PlayPauseRequested?.Invoke(this, EventArgs.Empty); break;
             case "prev": PrevRequested?.Invoke(this, EventArgs.Empty); break;
             case "next": NextRequested?.Invoke(this, EventArgs.Empty); break;
             case "back": ExpandRequested?.Invoke(this, EventArgs.Empty); break;
+            case "like": LikeRequested?.Invoke(this, EventArgs.Empty); break;
+            case "loop": LoopRequested?.Invoke(this, EventArgs.Empty); break;
+            case "notice": NoticeActionRequested?.Invoke(this, EventArgs.Empty); break;
             case "bar":
                 if (_seekPreview >= 0) SeekRequested?.Invoke(_seekPreview);
                 _seekPreview = -1;
                 break;
+            case "vol":
+                if (_volPreview >= 0) VolumeRequested?.Invoke(_volPreview);
+                _volPreview = -1;
+                break;
             default:
-                // 空白处：点击展开 / 收起（只有点在岛矩形内才算，窗口四周的留白不算）
                 if (_clickExpand && _islandRect.Contains(e.Location))
                 {
                     _pinned = !_pinned;
@@ -1105,7 +1386,18 @@ public sealed class IslandForm : Form
                 break;
         }
         _pressed = null;
+        _contentDirty = true;
         Kick();
+    }
+
+    /// <summary>滚轮调音量。</summary>
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (!_islandRect.Contains(e.Location)) return;
+        var delta = e.Delta > 0 ? 0.05 : -0.05;
+        VolumeRequested?.Invoke(Math.Clamp(_volume + delta, 0, 1));
+        _lastActivityMs = Environment.TickCount64;
     }
 
     protected override void Dispose(bool disposing)
@@ -1120,6 +1412,7 @@ public sealed class IslandForm : Form
                 _coverCache.Clear();
             }
             _cover = null;
+            _coverPrev = null;
             if (_dib != IntPtr.Zero) DeleteObject(_dib);
             if (_memDc != IntPtr.Zero) DeleteDC(_memDc);
         }
@@ -1187,7 +1480,6 @@ public sealed class IslandTheme
         ChipFg = Color.FromArgb(255, 140, 30, 70)
     };
 
-    /// <summary>black / white / pink，其它值按 black 处理（调用方应先解析 auto）。</summary>
     public static IslandTheme FromName(string? name) => (name ?? "").ToLowerInvariant() switch
     {
         "white" => White,

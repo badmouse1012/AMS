@@ -4089,6 +4089,7 @@ const state = {
   playing: true,
   t: 77,
   vol: 0.62,
+  loop: 'list',   // 列表循环 list | 单曲循环 one | 随机 shuffle
   pill: false,
   query: '',
   view: 'all',
@@ -4835,6 +4836,76 @@ function stepTrack(dir) {
   setTrack(state.i + dir, { autoplay: true });
 }
 
+/* ================= 循环模式 / 喜欢 / 音量（灵动岛也要用） ================= */
+
+const LOOP_MODES = ['list', 'one', 'shuffle'];
+const LOOP_NAMES = { list: '列表循环', one: '单曲循环', shuffle: '随机播放' };
+
+function cycleLoop() {
+  const cur = LOOP_MODES.indexOf(state.loop || 'list');
+  state.loop = LOOP_MODES[(cur + 1) % LOOP_MODES.length];
+  try { localStorage.setItem('ams.loop', state.loop); } catch { }
+  return state.loop;
+}
+
+/** 播完后的行为，由循环模式决定。 */
+function onTrackEnded() {
+  const mode = state.loop || 'list';
+
+  if (mode === 'one') {
+    if (state.mode === 'net' && typeof netAudio !== 'undefined' && netAudio && netSong) {
+      netAudio.currentTime = 0;
+      netAudio.play().catch(() => { });
+      return;
+    }
+    state.t = 0;
+    state.playing = true;
+    syncPlayUI();
+    if (state.audioReady) Pad.play(curSong().root, state.vol);
+    return;
+  }
+
+  if (mode === 'shuffle') {
+    const list = (state.mode === 'net')
+      ? (typeof viewSongs === 'function' ? viewSongs() : []).filter((x) => x && x.netId)
+      : curSongs();
+    if (list.length > 1) {
+      let r = Math.floor(Math.random() * list.length);
+      if (r === state.i) r = (r + 1) % list.length;
+      if (state.mode === 'net') playOnline(list[r]);
+      else setTrack(r, { autoplay: true });
+      return;
+    }
+  }
+
+  stepTrack(1);
+}
+
+/** 切换喜欢（复用主界面按钮的逻辑，动画和持久化都在那里）。 */
+function toggleLike() {
+  if (el.likeBtn) el.likeBtn.click();
+  return isLiked(curSongGlobal());
+}
+
+/** 统一音量入口（灵动岛滚轮 / 音量条都走这里）。 */
+function setVolume(p) {
+  state.vol = clamp(Number(p) || 0, 0, 1);
+  try { el.volFill.style.width = (state.vol * 100) + '%'; } catch { }
+  try { el.volKnob.style.left = (state.vol * 100) + '%'; } catch { }
+  applyVolume(state.vol);
+  try { curPlatObj().state.vol = state.vol; } catch { }
+  return state.vol;
+}
+
+/** 当前实际音质档位的短标签，给灵动岛徽标用。 */
+function qualityLabel() {
+  try {
+    const eff = effectiveQuality();
+    const map = { standard: '标准', higher: '较高', exhigh: '320k', lossless: '无损', hires: 'Hi-Res' };
+    return map[eff] || '';
+  } catch { return ''; }
+}
+
 function seek(p) {
   state.t = clamp(p, 0, 0.999) * curSong().dur;
 }
@@ -5025,6 +5096,8 @@ if (volIco) {
 try {
   const savedVol = localStorage.getItem('ams.vol');
   if (savedVol !== null) state.vol = clamp(Number(savedVol), 0, 1);
+  const savedLoop = localStorage.getItem('ams.loop');
+  if (savedLoop === 'list' || savedLoop === 'one' || savedLoop === 'shuffle') state.loop = savedLoop;
 } catch { }
 el.volFill.style.width = (state.vol * 100) + '%';
 el.volKnob.style.left = (state.vol * 100) + '%';
@@ -5245,6 +5318,28 @@ function lyricAt(sec) {
   return cur;
 }
 
+/** 取下一行歌词（歌词态 / 展开态三行显示要用）。 */
+function lyricNextAt(sec) {
+  if (!lyrics.lines.length) return '';
+  for (const l of lyrics.lines) {
+    if (l.t > sec) return l.text;
+  }
+  return '';
+}
+
+/** 取上一行歌词（展开态三行显示要用）。 */
+function lyricPrevAt(sec) {
+  if (!lyrics.lines.length) return '';
+  let prev = '';
+  let cur = '';
+  for (const l of lyrics.lines) {
+    if (l.t <= sec) { prev = cur; cur = l.text; } else break;
+  }
+  return prev;
+}
+
+let nextNoticed = false;   // 切歌预告只发一次
+
 /** 环境混音徽标：只取第一个开着的音轨，文字太长岛上放不下。 */
 function mixLabel() {
   const names = ['雨', '风', '火'];
@@ -5272,6 +5367,30 @@ setInterval(() => {
     }
     // song 已经是 netSong（在线）或平台表项（本地），直接拿来请求歌词
     requestLyric(song);
+
+    // 切歌预告：离播完不到 3 秒时通知一次灵动岛
+    if (state.playing && dur > 0 && dur - cur < 3 && dur - cur > 0.2 && !nextNoticed) {
+      nextNoticed = true;
+      try {
+        const list = (state.mode === 'net')
+          ? viewSongs().filter((x) => x && x.netId)
+          : curSongs();
+        const idx = (state.mode === 'net')
+          ? list.findIndex((x) => x.netId === netSong?.netId)
+          : state.i;
+        const nxt = list[(idx + 1) % Math.max(1, list.length)];
+        if (nxt && list.length > 1) {
+          host.postMessage(JSON.stringify({
+            cmd: 'island-notice',
+            kind: 'next',
+            title: nxt.title || '',
+            sub: '下一首 · 3s'
+          }));
+        }
+      } catch { }
+    }
+    if (dur > 0 && dur - cur > 6) nextNoticed = false;
+
     host.postMessage(JSON.stringify({
       cmd: 'island-state',
       title: song?.title || '未播放',
@@ -5282,10 +5401,17 @@ setInterval(() => {
       total: dur > 0 ? fmt(dur) : '--:--',
       // 展开态额外内容
       lyric: lyricAt(cur),
+      lyricNext: lyricNextAt(cur),
+      lyricPrev: lyricPrevAt(cur),
       cover: song?.cover || '',
       focusText: (typeof focus !== 'undefined' && focus.running) ? '专注 ' + fmt(focus.left) : '',
       focusRunning: (typeof focus !== 'undefined') ? !!focus.running : false,
-      mixText: mixLabel()
+      mixText: mixLabel(),
+      // 2.0 新增：喜欢 / 循环模式 / 音量 / 音质
+      liked: (() => { try { return isLiked(curSongGlobal()); } catch { return false; } })(),
+      loop: state.loop || 'list',
+      volume: clamp(Number(state.vol) || 0, 0, 1),
+      quality: qualityLabel()
     }));
   } catch { }
 }, 600);
@@ -5365,16 +5491,21 @@ el.railPlaylists.addEventListener('click', (e) => {
 
 /* ---- focus timer ---- */
 const focus = { total: 1200, left: 1200, running: false };
+let focusNotified = false;   // 专注结束通知只发一次
 function setFocus(min) {
   focus.total = min * 60;
   focus.left = focus.total;
   focus.running = true;
+  focusNotified = false;
   $$('.focus-chips button').forEach((b) => b.classList.toggle('on', Number(b.textContent) === min));
 }
 $$('.focus-chips button').forEach((b) => {
   b.addEventListener('click', () => setFocus(Number(b.textContent)));
 });
-el.focusBig.addEventListener('click', () => { focus.running = !focus.running; });
+el.focusBig.addEventListener('click', () => {
+  focus.running = !focus.running;
+  if (focus.running) focusNotified = false;
+});
 
 function paintFocus() {
   const p = focus.left / focus.total;
@@ -5656,7 +5787,7 @@ function tick(now) {
     } else {
       state.t += dt;
       if (state.t >= curSong().dur) {
-        setTrack(state.i + 1, { autoplay: true });
+        onTrackEnded();
         updateQueueLabel();
       }
     }
@@ -5665,6 +5796,22 @@ function tick(now) {
   if (focus.running && focus.left > 0) {
     focus.left = Math.max(0, focus.left - dt);
     if (frame % 6 === 0) paintFocus();
+    // 专注结束：通知灵动岛（只发一次）
+    if (focus.left <= 0 && !focusNotified) {
+      focusNotified = true;
+      try {
+        if (host) {
+          host.postMessage(JSON.stringify({
+            cmd: 'island-notice',
+            kind: 'focus',
+            title: '专注完成',
+            sub: `${Math.round(focus.total / 60)} 分钟 · 休息 5 分钟`
+          }));
+        }
+      } catch { }
+      focus.running = false;
+      try { paintFocus(); } catch { }
+    }
   }
 
   stepPalette();
@@ -6438,11 +6585,8 @@ if (netAudio) {
   });
   netAudio.addEventListener('ended', () => {
     if (state.mode !== 'net') return;
-    // 播完自动下一首（仅限在线歌单内）
-    const list = viewSongs().filter((x) => x.netId);
-    const idx = list.findIndex((x) => x.netId === netSong?.netId);
-    if (idx >= 0 && idx + 1 < list.length) playOnline(list[idx + 1]);
-    else { state.playing = false; syncPlayUI(); }
+    // 按循环模式决定（列表 / 单曲 / 随机），逻辑统一在 onTrackEnded()
+    onTrackEnded();
   });
   netAudio.addEventListener('error', () => {
     if (state.mode === 'net' && netSong) toast('音频加载失败，可能是链接过期');
@@ -7079,6 +7223,21 @@ if (host) {
         }
         break;
 
+      case 'pill-like':
+        // 灵动岛上的爱心
+        toggleLike();
+        break;
+
+      case 'pill-loop':
+        // 灵动岛上的播放模式：列表 → 单曲 → 随机
+        cycleLoop();
+        break;
+
+      case 'pill-volume':
+        // 灵动岛滚轮 / 音量条
+        if (typeof m.v === 'number') setVolume(m.v);
+        break;
+
       case 'song-lyric':
         // 宿主代理拿到的 LRC 原文；只有当前曲目匹配时才采用
         if (m.id && String(m.id) === lyrics.id) lyrics.lines = parseLrc(m.lrc || '');
@@ -7555,7 +7714,8 @@ window.__amsDebug = {
   get plat() { return curPlatObj(); },
   get platforms() { return PLATFORMS; },
   viewSongs, curSong, playOnline, stepTrack, setTrack, togglePlay,
-  requestLyric, lyricAt, paintIsland, saveSettings, mixLabel, onUserData, isVip, vipLabel
+  requestLyric, lyricAt, lyricNextAt, lyricPrevAt, paintIsland, saveSettings, mixLabel, onUserData, isVip, vipLabel,
+  cycleLoop, toggleLike, setVolume, onTrackEnded, qualityLabel
 };
 
 })();

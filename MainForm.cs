@@ -443,6 +443,11 @@ public sealed class MainForm : Form
                 _island.NextRequested += (_, _) => SendToPage("pill-next");
                 _island.SeekRequested += p =>
                     SendToPageRaw("{\"cmd\":\"pill-seek\",\"p\":" + p.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "}");
+                _island.LikeRequested += (_, _) => SendToPage("pill-like");
+                _island.LoopRequested += (_, _) => SendToPage("pill-loop");
+                _island.VolumeRequested += v =>
+                    SendToPageRaw("{\"cmd\":\"pill-volume\",\"v\":" + v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "}");
+                _island.NoticeActionRequested += (_, _) => SendToPage("pill-focus-rest");
             }
 
             // 岛窗口自己取 DPI 不可靠（Show 之前 GetDpiForWindow 返回 96），用主窗口的
@@ -1097,10 +1102,31 @@ public sealed class MainForm : Form
                                            && frEl.ValueKind == System.Text.Json.JsonValueKind.True;
                         var mixText = root.TryGetProperty("mixText", out var mxEl) ? mxEl.GetString() : "";
                         var cover = root.TryGetProperty("cover", out var cvEl) ? cvEl.GetString() : "";
+                        // 2.0 新增：三行歌词 / 喜欢 / 循环模式 / 音量 / 音质
+                        var lyricNext = root.TryGetProperty("lyricNext", out var lnEl) ? lnEl.GetString() : "";
+                        var lyricPrev = root.TryGetProperty("lyricPrev", out var lpEl) ? lpEl.GetString() : "";
+                        var liked = root.TryGetProperty("liked", out var lkEl)
+                                    && lkEl.ValueKind == System.Text.Json.JsonValueKind.True;
+                        var loopMode = root.TryGetProperty("loop", out var lmEl) ? lmEl.GetString() : "list";
+                        var volume = root.TryGetProperty("volume", out var vEl)
+                                     && vEl.ValueKind == System.Text.Json.JsonValueKind.Number ? vEl.GetDouble() : 0.6;
+                        var quality = root.TryGetProperty("quality", out var qEl) ? qEl.GetString() : "";
                         _island?.ApplyState(t ?? "", sb ?? "", pl, pg, tm ?? "00:00", tt ?? "--:--",
-                                            lyric ?? "", focusText ?? "", focusRunning, mixText ?? "", cover ?? "");
+                                            lyric ?? "", focusText ?? "", focusRunning, mixText ?? "", cover ?? "",
+                                            lyricNext ?? "", lyricPrev ?? "", liked, loopMode ?? "list", volume, quality ?? "");
                         // 托盘菜单头部也用同一份状态（页面无条件每 600ms 推送，不限于岛模式）
                         _trayMenu?.SetState(t ?? "", sb ?? "", pl, pg, tm ?? "00:00", tt ?? "--:--");
+                    }
+                    break;
+
+                case "island-notice":
+                    {
+                        // 页面通知灵动岛临时换个形态（切歌预告 / 专注完成）
+                        var kind = root.TryGetProperty("kind", out var kEl) ? kEl.GetString() : "";
+                        var nTitle = root.TryGetProperty("title", out var ntEl) ? ntEl.GetString() : "";
+                        var nSub = root.TryGetProperty("sub", out var nsEl) ? nsEl.GetString() : "";
+                        _island?.ShowNotice(kind ?? "", nTitle ?? "", nSub ?? "");
+                        Note($"island notice kind={kind} title={nTitle}");
                     }
                     break;
 
