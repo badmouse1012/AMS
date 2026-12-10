@@ -693,10 +693,16 @@ public sealed class IslandForm : Form
             g.SetClip(clipPath, CombineMode.Replace);
 
         // ---- 封面（圆形，尺寸随形态插值；播放时随节拍呼吸；换图时翻转）----
-        var coverSize = (float)Mix(Mix(24, 32, 32, wMin, wCmpN, wLyrN), 32, 88, 0, 1 - wExp, wExp) * k;
-        if (wNot > 0.01 && wExp < 0.01) coverSize = (float)(coverSize * (1 - wNot) + 0 * wNot);
-        var coverX = ix + (float)Mix(Mix(29, 6, 7, wMin, wCmpN, wLyrN), 7, 16, 0, 1 - wExp, wExp) * k;
-        var coverY = iy + (float)Mix(Mix(6, 6, 7, wMin, wCmpN, wLyrN), 7, 16, 0, 1 - wExp, wExp) * k;
+        // 注意：内层 Mix 算的是「非展开态」里的插值（极简 / 紧凑 / 歌词 / 通知），
+        // 再按 wExp 往展开态的 88 过渡。之前外层写成 Mix(inner, 32, 88, 0, 1-wExp, wExp)，
+        // wExp=0 时会取到第二项 32 —— 极简态也跟着用了大封面，直接溢出岛外。
+        var covSize0 = Mix(24, 32, 32, wMin, wCmpN, wLyrN);
+        var covX0 = Mix(29, 6, 7, wMin, wCmpN, wLyrN);
+        var covY0 = Mix(6, 6, 7, wMin, wCmpN, wLyrN);
+        var coverSize = (float)(covSize0 * (1 - wExp) + 88 * wExp) * k;
+        if (wNot > 0.01 && wExp < 0.01) coverSize = (float)(coverSize * (1 - wNot));
+        var coverX = ix + (float)(covX0 * (1 - wExp) + 16 * wExp) * k;
+        var coverY = iy + (float)(covY0 * (1 - wExp) + 16 * wExp) * k;
         var breathe = _playing ? 1f + 0.03f * (float)Math.Sin(nowMs / 1000.0 * 5.2) : 1f;
         var cs = coverSize * breathe;
         var coverRect = new RectangleF(coverX - (cs - coverSize) / 2f, coverY - (cs - coverSize) / 2f, cs, cs);
@@ -717,12 +723,13 @@ public sealed class IslandForm : Form
         }
 
         // ---- 波形（极简 / 紧凑 / 歌词）----
+        // 同样的坑：外层不能再 Mix 到歌词态的值，否则极简态的波形会被推到岛外（看不见）
         var waveA = wMin + wCmpN + wLyrN;
         if (waveA > 0.02)
         {
-            var waveX = ix + (float)Mix(Mix(73, 212, 332, wMin, wCmpN, wLyrN), 332, 332, 0, 1 - wExp, wExp) * k;
-            var waveY = iy + (float)Mix(Mix(18, 22, 23, wMin, wCmpN, wLyrN), 23, 23, 0, 1 - wExp, wExp) * k;
-            var waveH = (float)Mix(Mix(14, 16, 16, wMin, wCmpN, wLyrN), 16, 16, 0, 1 - wExp, wExp) * k;
+            var waveX = ix + (float)Mix(73, 212, 332, wMin, wCmpN, wLyrN) * k;
+            var waveY = iy + (float)Mix(18, 22, 23, wMin, wCmpN, wLyrN) * k;
+            var waveH = (float)Mix(14, 16, 16, wMin, wCmpN, wLyrN) * k;
             DrawWave(g, waveX, waveY, waveH, k, WithAlpha(th.Accent, waveA), nowMs);
         }
 
