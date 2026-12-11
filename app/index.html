@@ -5351,7 +5351,7 @@ function mixLabel() {
 }
 
 // 把播放状态同步给宿主，供独立岛窗口绘制
-setInterval(() => {
+function pushIslandState() {
   try {
     if (!host) return;
     // 在线播放时 curSong() 仍是平台歌曲表里的项（标题 / 歌手都是本地那份），
@@ -5414,7 +5414,8 @@ setInterval(() => {
       quality: qualityLabel()
     }));
   } catch { }
-}, 600);
+}
+setInterval(pushIslandState, 600);
 paintPillProgress();
 document.addEventListener('keydown', (e) => {
   if (e.key === 'w' || e.key === 'W') {
@@ -7220,6 +7221,7 @@ if (host) {
           } else {
             seek(m.p);
           }
+          pushIslandState();   // 立刻回报，避免岛上进度条被旧值弹回
         }
         break;
 
@@ -7235,7 +7237,10 @@ if (host) {
 
       case 'pill-volume':
         // 灵动岛滚轮 / 音量条
-        if (typeof m.v === 'number') setVolume(m.v);
+        if (typeof m.v === 'number') {
+          setVolume(m.v);
+          pushIslandState();
+        }
         break;
 
       case 'song-lyric':

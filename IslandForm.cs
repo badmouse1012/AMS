@@ -263,7 +263,9 @@ public sealed class IslandForm : Form
         _title = title ?? "";
         _sub = sub ?? "";
         _playing = playing;
-        _progress = Math.Clamp(progress, 0, 1);
+        // 正在拖进度条 / 音量条时，不要用推送值覆盖（会导致条弹回原位再跳回来）
+        if (_pressed != "bar") _progress = Math.Clamp(progress, 0, 1);
+        if (_pressed != "vol") _volume = Math.Clamp(volume, 0, 1);
         _time = time ?? "";
         _total = total ?? "";
         _lyric = lyric ?? "";
@@ -273,7 +275,6 @@ public sealed class IslandForm : Form
         _focusRunning = focusRunning;
         _mixText = mixText ?? "";
         _loop = loop ?? "list";
-        _volume = Math.Clamp(volume, 0, 1);
         _quality = quality ?? "";
 
         if (trackChanged)
@@ -1419,12 +1420,22 @@ public sealed class IslandForm : Form
             case "loop": LoopRequested?.Invoke(this, EventArgs.Empty); break;
             case "notice": NoticeActionRequested?.Invoke(this, EventArgs.Empty); break;
             case "bar":
-                if (_seekPreview >= 0) SeekRequested?.Invoke(_seekPreview);
+                if (_seekPreview >= 0)
+                {
+                    _progress = _seekPreview;   // 立刻生效，别等 600ms 后的推送
+                    SeekRequested?.Invoke(_seekPreview);
+                }
                 _seekPreview = -1;
+                _contentDirty = true;
                 break;
             case "vol":
-                if (_volPreview >= 0) VolumeRequested?.Invoke(_volPreview);
+                if (_volPreview >= 0)
+                {
+                    _volume = _volPreview;
+                    VolumeRequested?.Invoke(_volPreview);
+                }
                 _volPreview = -1;
+                _contentDirty = true;
                 break;
             default:
                 if (_clickExpand && _islandRect.Contains(e.Location))
