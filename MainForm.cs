@@ -443,7 +443,6 @@ public sealed class MainForm : Form
                 _island.NextRequested += (_, _) => SendToPage("pill-next");
                 _island.SeekRequested += p =>
                     SendToPageRaw("{\"cmd\":\"pill-seek\",\"p\":" + p.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "}");
-                _island.LikeRequested += (_, _) => SendToPage("pill-like");
                 _island.LoopRequested += (_, _) => SendToPage("pill-loop");
                 _island.VolumeRequested += v =>
                     SendToPageRaw("{\"cmd\":\"pill-volume\",\"v\":" + v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "}");

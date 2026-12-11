@@ -104,7 +104,6 @@ public sealed class IslandForm : Form
     private string _quality = "";
     private bool _playing;
     private bool _focusRunning;
-    private bool _liked;
     private double _progress;
     private double _volume = 0.6;
 
@@ -163,14 +162,13 @@ public sealed class IslandForm : Form
     private string _lyricShown = "";
 
     // 命中区域（每帧按当前形态更新）
-    private Rectangle _hitPlay, _hitPrev, _hitNext, _hitBack, _hitBar, _hitLike, _hitLoop, _hitVol, _hitNoticeBtn;
-    private bool _hitPlayOn, _hitPrevOn, _hitNextOn, _hitBackOn, _hitBarOn, _hitLikeOn, _hitLoopOn, _hitVolOn, _hitNoticeBtnOn;
+    private Rectangle _hitPlay, _hitPrev, _hitNext, _hitBack, _hitBar, _hitLoop, _hitVol, _hitNoticeBtn;
+    private bool _hitPlayOn, _hitPrevOn, _hitNextOn, _hitBackOn, _hitBarOn, _hitLoopOn, _hitVolOn, _hitNoticeBtnOn;
 
     public event EventHandler? ExpandRequested;      // 回到主界面
     public event EventHandler? PlayPauseRequested;
     public event EventHandler? PrevRequested;
     public event EventHandler? NextRequested;
-    public event EventHandler? LikeRequested;
     public event EventHandler? LoopRequested;
     public event EventHandler? NoticeActionRequested; // 通知里的按钮（专注完成 → 开始休息）
     public event Action<double>? SeekRequested;
@@ -274,7 +272,6 @@ public sealed class IslandForm : Form
         _focusText = focusText ?? "";
         _focusRunning = focusRunning;
         _mixText = mixText ?? "";
-        _liked = liked;
         _loop = loop ?? "list";
         _volume = Math.Clamp(volume, 0, 1);
         _quality = quality ?? "";
@@ -800,7 +797,7 @@ public sealed class IslandForm : Form
         }
 
         // ---- 展开态专属 ----
-        _hitPrevOn = _hitPlayOn = _hitBackOn = _hitBarOn = _hitLikeOn = _hitLoopOn = _hitVolOn = false;
+        _hitPrevOn = _hitPlayOn = _hitBackOn = _hitBarOn = _hitLoopOn = _hitVolOn = false;
         if (wExp > 0.02)
         {
             var a1 = Stagger(wExp, 1);
@@ -844,12 +841,6 @@ public sealed class IslandForm : Form
             DrawGlyph(g, "prev", bx - 158 * k, rowY, 16 * k * sPrev, WithAlpha(th.Text, a1));
             _hitPrev = HitBox(bx - 158 * k, rowY, 32 * k);
             _hitPrevOn = a1 > 0.5;
-
-            // 喜欢
-            var sLike = HoverScale("like");
-            DrawHeart(g, bx - 198 * k, rowY, 17 * k * sLike, WithAlpha(_liked ? th.Accent : th.Sub, a1), _liked);
-            _hitLike = HitBox(bx - 198 * k, rowY, 32 * k);
-            _hitLikeOn = a1 > 0.5;
 
             // 专注 / 混音徽标
             var chipX = ix + 118 * k;
@@ -1189,8 +1180,13 @@ public sealed class IslandForm : Form
                     new PointF(cx + h * 0.45f, cy - h * 0.85f), new PointF(cx + h * 0.95f, cy - h * 0.4f), new PointF(cx + h * 0.35f, cy - h * 0.3f)
                 });
                 if (kind == "repeat1")
-                    g.DrawString("1", new Font("Microsoft YaHei UI", size * 0.42f, FontStyle.Bold, GraphicsUnit.Point),
-                        brush, cx - h * 0.28f, cy - h * 0.42f);
+                {
+                    // "1" 不能压在圆弧上：字号缩小 + 对齐到圆弧内侧中心
+                    using var f1 = new Font("Microsoft YaHei UI", size * 0.34f, FontStyle.Bold, GraphicsUnit.Point);
+                    var one = "1";
+                    var sz = g.MeasureString(one, f1);
+                    g.DrawString(one, f1, brush, cx - sz.Width / 2f, cy - sz.Height / 2f + h * 0.02f);
+                }
                 break;
             case "shuffle":
                 g.DrawLine(pen, cx - h * 0.8f, cy - h * 0.5f, cx + h * 0.8f, cy + h * 0.5f);
@@ -1376,7 +1372,6 @@ public sealed class IslandForm : Form
         if (_hitPrevOn && _hitPrev.Contains(p)) return "prev";
         if (_hitNextOn && _hitNext.Contains(p)) return "next";
         if (_hitBackOn && _hitBack.Contains(p)) return "back";
-        if (_hitLikeOn && _hitLike.Contains(p)) return "like";
         if (_hitLoopOn && _hitLoop.Contains(p)) return "loop";
         if (_hitBarOn && _hitBar.Contains(p)) return "bar";
         if (_hitVolOn && _hitVol.Contains(p)) return "vol";
@@ -1421,7 +1416,6 @@ public sealed class IslandForm : Form
             case "prev": PrevRequested?.Invoke(this, EventArgs.Empty); break;
             case "next": NextRequested?.Invoke(this, EventArgs.Empty); break;
             case "back": ExpandRequested?.Invoke(this, EventArgs.Empty); break;
-            case "like": LikeRequested?.Invoke(this, EventArgs.Empty); break;
             case "loop": LoopRequested?.Invoke(this, EventArgs.Empty); break;
             case "notice": NoticeActionRequested?.Invoke(this, EventArgs.Empty); break;
             case "bar":
