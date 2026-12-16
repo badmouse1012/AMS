@@ -2258,6 +2258,148 @@ html[data-theme="dark"] .login-field input:focus{ background:rgba(255,255,255,.0
 }
 .notice-dot.on{ opacity:1; transform:scale(1); }
 
+/* ---- 播放队列 ---- */
+.queue-modal{
+  position:fixed; inset:0; z-index:270;
+  display:grid; place-items:center;
+  pointer-events:none;
+}
+.queue-modal.open{ pointer-events:auto; }
+.queue-scrim{
+  position:absolute; inset:0;
+  background:rgba(8,16,28,.38);
+  backdrop-filter:blur(7px) saturate(1.05);
+  opacity:0;
+  transition:opacity .3s var(--ease);
+}
+.queue-modal.open .queue-scrim{ opacity:1; }
+
+.queue-panel{
+  position:relative;
+  width:min(520px, 88vw);
+  max-height:min(72vh, 640px);
+  display:flex;
+  flex-direction:column;
+  padding:18px 18px 12px;
+  border-radius:24px;
+  background:linear-gradient(168deg, rgba(255,255,255,.96), rgba(255,255,255,.86));
+  box-shadow:
+    0 1px 0 rgba(255,255,255,.95) inset,
+    0 0 0 1px rgba(255,255,255,.8),
+    0 40px 90px -34px rgba(10,40,70,.6);
+  transform:scale(.82) translateY(24px);
+  opacity:0;
+  transition:
+    transform .5s cubic-bezier(.34,1.56,.64,1),
+    opacity .26s var(--ease);
+}
+html[data-theme="dark"] .queue-panel{
+  background:linear-gradient(168deg, rgba(30,40,56,.97), rgba(17,24,35,.94));
+  box-shadow:0 0 0 1px rgba(120,170,225,.16) inset, 0 40px 90px -30px #000;
+}
+.queue-modal.open .queue-panel{ transform:scale(1) translateY(0); opacity:1; }
+.queue-modal.closing .queue-panel{
+  transform:scale(.9) translateY(8px); opacity:0;
+  transition:transform .28s var(--ease), opacity .2s var(--ease);
+}
+
+.queue-head{
+  display:flex; align-items:center; gap:10px;
+  padding:0 4px 12px;
+  flex:none;
+}
+.queue-title{ display:flex; flex-direction:column; line-height:1.2; }
+.queue-kicker{
+  font-size:8.5px; font-weight:640; letter-spacing:.16em;
+  color:var(--ink-3); text-transform:uppercase;
+}
+.queue-title b{ font-size:15px; font-weight:680; color:var(--ink-1); }
+.queue-count{
+  margin-left:auto;
+  font-size:10.5px; color:var(--ink-3);
+  font-variant-numeric:tabular-nums;
+}
+.queue-close{
+  width:28px; height:28px;
+  display:grid; place-items:center;
+  border:0; border-radius:9px;
+  background:transparent; color:var(--ink-3);
+  cursor:pointer;
+  transition:background .2s var(--ease), color .2s var(--ease);
+}
+.queue-close:hover{ background:var(--hover); color:var(--ink-1); }
+.queue-close svg{ width:13px; height:13px; }
+
+.queue-list{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  padding-right:4px;
+  scrollbar-width:thin;
+  scrollbar-color:color-mix(in oklab, var(--ink-1) 22%, transparent) transparent;
+  display:flex; flex-direction:column; gap:2px;
+}
+.queue-list::-webkit-scrollbar{ width:6px; }
+.queue-list::-webkit-scrollbar-thumb{
+  background:color-mix(in oklab, var(--ink-1) 20%, transparent);
+  border-radius:3px;
+}
+
+.q-row{
+  display:flex; align-items:center; gap:10px;
+  width:100%;
+  padding:8px 8px;
+  border:0; border-radius:12px;
+  background:transparent;
+  text-align:left;
+  font:inherit;
+  cursor:pointer;
+  color:var(--ink-1);
+  transition:background .18s var(--ease), transform .16s var(--spring);
+}
+.q-row:hover{ background:color-mix(in oklab, var(--ink-1) 5%, transparent); }
+.q-row:active{ transform:scale(.988); }
+.q-row.on{ background:color-mix(in oklab, var(--accent) 10%, transparent); }
+.q-row .q-no{
+  width:22px; flex:none;
+  font-size:10px; color:var(--ink-3);
+  font-variant-numeric:tabular-nums;
+  text-align:center;
+}
+.q-row.on .q-no{ color:var(--accent); }
+.q-row .q-cover{
+  width:38px; height:38px; flex:none;
+  border-radius:10px;
+  background:linear-gradient(150deg, var(--q-c1), var(--q-c2));
+  box-shadow:0 4px 10px -4px rgba(16,40,70,.35);
+  position:relative;
+  overflow:hidden;
+}
+.q-row .q-cover img{ width:100%; height:100%; object-fit:cover; display:block; }
+.q-row .q-main{ min-width:0; display:flex; flex-direction:column; gap:2px; }
+.q-row .q-name{
+  font-size:12.5px; font-weight:640;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.q-row .q-sub{
+  font-size:10px; color:var(--ink-3);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.q-row .q-time{
+  margin-left:auto; flex:none;
+  font-size:10px; color:var(--ink-3);
+  font-variant-numeric:tabular-nums;
+}
+.q-row.on .q-name{ color:var(--accent); }
+
+.queue-empty{
+  padding:42px 16px;
+  text-align:center;
+  font-size:12px;
+  color:var(--ink-3);
+}
+
 /* ---- 公告弹窗（Q 弹进场） ---- */
 /* ---- 关闭选择弹窗 ---- */
 .close-modal{
@@ -3435,6 +3577,24 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
         </button>
       </div>
       <button class="close-cancel" id="closeCancel" type="button">取消</button>
+    </section>
+  </div>
+
+  <!-- ================= play queue ================= -->
+  <div class="queue-modal" id="queueModal" aria-hidden="true">
+    <div class="queue-scrim" id="queueScrim"></div>
+    <section class="queue-panel" id="queuePanel" role="dialog" aria-label="播放队列">
+      <header class="queue-head">
+        <div class="queue-title">
+          <span class="queue-kicker">播放列表</span>
+          <b id="queueTitle">队列</b>
+        </div>
+        <span class="queue-count" id="queueCount"></span>
+        <button class="queue-close" id="queueClose" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div class="queue-list" id="queueList"></div>
     </section>
   </div>
 
@@ -6797,6 +6957,136 @@ function bootstrapNotice() {
   if (!host) { setTimeout(() => openNotice(null, $('#noticeBtn')), 600); return; }
   host.postMessage(JSON.stringify({ cmd: 'get-notice' }));
 }
+
+
+/* ==================================================================
+   播放队列（播放列表）
+   ================================================================== */
+let queueOpen = false;
+
+function queueSongs() {
+  // 在线模式：真实歌单的曲目；否则当前平台的模拟曲目
+  if (state.mode === 'net') {
+    const list = viewSongs();
+    return list && list.length ? list : [];
+  }
+  return curSongs();
+}
+
+function queueCurrentKey() {
+  if (state.mode === 'net' && typeof netSong !== 'undefined' && netSong) return 'net:' + netSong.netId;
+  const s = curSong();
+  return s ? 'sim:' + s.title : '';
+}
+
+function queueRowKey(s) {
+  return (state.mode === 'net' && s && s.netId) ? 'net:' + s.netId : 'sim:' + (s && s.title || '');
+}
+
+function renderQueue() {
+  const list = queueSongs();
+  const box = $('#queueList');
+  if (!box) return;
+  const curKey = queueCurrentKey();
+  const title = $('#queueTitle');
+  const count = $('#queueCount');
+  if (title) title.textContent = (state.mode === 'net') ? '在线队列' : '当前队列';
+  if (count) count.textContent = list.length + ' 首';
+
+  if (!list.length) {
+    box.innerHTML = '<div class="queue-empty">队列里还没有歌曲</div>';
+    return;
+  }
+
+  box.innerHTML = list.map((s, i) => {
+    const on = queueRowKey(s) === curKey;
+    return `<button class="q-row${on ? ' on' : ''}" data-q="${i}" type="button">
+      <span class="q-no">${on ? '▶' : (i + 1)}</span>
+      <span class="q-cover" style="--q-c1:${(s.c && s.c[0]) || '#cfd7e2'};--q-c2:${(s.c && s.c[1]) || '#9fb0c4'}">${s.cover ? `<img src="${s.cover}" alt="">` : ''}</span>
+      <span class="q-main">
+        <span class="q-name">${s.title || '未知曲目'}</span>
+        <span class="q-sub">${s.artist || ''}${s.album ? ' · ' + s.album : ''}</span>
+      </span>
+      <span class="q-time">${fmt(s.dur || 0)}</span>
+    </button>`;
+  }).join('');
+}
+
+function openQueue() {
+  if (queueOpen) return;
+  queueOpen = true;
+  renderQueue();
+  const modal = $('#queueModal');
+  modal.classList.remove('closing');
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+  const panel = $('#queuePanel');
+  if (panel && panel.animate) {
+    panel.animate(
+      [
+        { transform: 'translateY(26px) scale(.85)', opacity: 0, offset: 0, easing: 'cubic-bezier(.16,.86,.28,1)' },
+        { transform: 'translateY(-8px) scale(1.03)', opacity: 1, offset: 0.55, easing: 'cubic-bezier(.34,1.56,.64,1)' },
+        { transform: 'translateY(2px) scale(.99)', opacity: 1, offset: 0.78, easing: 'cubic-bezier(.34,1.56,.64,1)' },
+        { transform: 'translateY(0) scale(1)', opacity: 1, offset: 1 }
+      ],
+      { duration: 640, fill: 'both' }
+    ).onfinish = (ev) => { if (ev.target) ev.target.cancel(); };
+  }
+}
+
+function closeQueue() {
+  if (!queueOpen) return;
+  queueOpen = false;
+  const modal = $('#queueModal');
+  modal.classList.add('closing');
+  setTimeout(() => {
+    modal.classList.remove('open', 'closing');
+    modal.setAttribute('aria-hidden', 'true');
+  }, 280);
+}
+
+// 打开入口：底部那个「队列 1/6」提示
+(function initQueue() {
+  const hint = $('#dockHint');
+  if (hint) {
+    hint.style.cursor = 'pointer';
+    hint.title = '查看播放队列';
+    hint.addEventListener('click', () => openQueue());
+  }
+  const closeBtn = $('#queueClose');
+  if (closeBtn) closeBtn.addEventListener('click', closeQueue);
+  const scrim = $('#queueScrim');
+  if (scrim) scrim.addEventListener('click', closeQueue);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && queueOpen) closeQueue();
+  });
+  const box = $('#queueList');
+  if (box) {
+    box.addEventListener('click', (e) => {
+      const row = e.target.closest('.q-row');
+      if (!row) return;
+      const idx = Number(row.dataset.q);
+      const list = queueSongs();
+      const s = list[idx];
+      if (!s) return;
+      closeQueue();
+      if (state.mode === 'net') {
+        if (!s.netId) { toast('这首歌没有可用的音源 ID'); return; }
+        playOnline(s);
+      } else {
+        state.playing = true;
+        setTrack(idx);
+        syncPlayUI();
+        if (state.audioReady) Pad.play(curSong().root, state.vol);
+        updateQueueLabel();
+      }
+    });
+  }
+})();
+
+// 队列面板开着时，每 600ms 跟着刷新高亮
+setInterval(() => { if (queueOpen) renderQueue(); }, 700);
+
 
 /* ---- toast ---- */
 let toastEl = null;
