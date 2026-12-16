@@ -4907,7 +4907,15 @@ function qualityLabel() {
 }
 
 function seek(p) {
-  state.t = clamp(p, 0, 0.999) * curSong().dur;
+  const pp = clamp(p, 0, 0.999);
+  // 在线播放走 <audio>，必须直接设 currentTime，否则真实歌单的进度条拖不动
+  if (state.mode === 'net' && typeof netAudio !== 'undefined' && netAudio
+      && isFinite(netAudio.duration) && netAudio.duration > 0) {
+    netAudio.currentTime = pp * netAudio.duration;
+    state.t = netAudio.currentTime;
+    return;
+  }
+  state.t = pp * (curSong()?.dur || 0);
 }
 
 function setTheme(next) {
