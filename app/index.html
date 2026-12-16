@@ -4096,7 +4096,8 @@ const state = {
   mode: 'sim',   // sim = 内置合成音, net = 在线音频
   mix: [42, 20, 15],   // 环境混音：雨 / 风 / 火
   audioReady: false,
-  hoverP: -1
+  hoverP: -1,
+  seeking: false
 };
 
 /* app settings (persisted by the host into settings.json) */
@@ -4197,6 +4198,15 @@ let curPlat = 0;
 
 const curPlatObj = () => PLATFORMS[curPlat];
 const curSongs = () => curPlatObj().songs.map((g) => SONGS[g]);
+
+/** 当前真正在播的曲目时长（在线用 netSong，否则用模拟曲目）。 */
+function curDur() {
+  if (state.mode === 'net') {
+    if (netSong && netSong.dur) return netSong.dur;
+    if (typeof netAudio !== 'undefined' && netAudio && isFinite(netAudio.duration)) return netAudio.duration;
+  }
+  return curSong()?.dur || 0;
+}
 const curSong = () => SONGS[curPlatObj().songs[state.i] ?? 0];
 const curSongGlobal = () => curPlatObj().songs[state.i] ?? 0;
 const isLiked = (g) => (curPlatObj().state.liked || []).includes(g);
@@ -4959,7 +4969,8 @@ syncPlayUI();
 paintCover(el.nowCover, curSong(), true);
 paintCover(el.pillCover, curSong(), true);
 el.tCur.textContent = fmt(state.t);
-el.tTot.textContent = fmt(curSong().dur);
+  if (el.tTot) el.tTot.textContent = fmt(curDur());
+el.tTot.textContent = fmt(curDur());
 updateQueueLabel();
 
 /* ---- list interactions ---- */
@@ -5028,6 +5039,7 @@ function attachSeek(wrap, tip) {
   };
   wrap.addEventListener('pointerdown', (e) => {
     dragging = true;
+    state.seeking = true;          // 拖动期间 tick 不要用音频真实进度覆盖 state.t
     wrap.setPointerCapture(e.pointerId);
     seek(pct(e));
     state.hoverP = pct(e);
@@ -5038,7 +5050,7 @@ function attachSeek(wrap, tip) {
     if (tip) {
       const r = wrap.getBoundingClientRect();
       tip.style.left = (p * r.width) + 'px';
-      tip.textContent = fmt(p * curSong().dur);
+      tip.textContent = fmt(p * curDur());
       tip.classList.add('show');
     }
     if (dragging) seek(p);
@@ -5046,6 +5058,7 @@ function attachSeek(wrap, tip) {
   const up = (e) => {
     if (!dragging) return;
     dragging = false;
+    state.seeking = false;
     try { wrap.releasePointerCapture(e.pointerId); } catch (err) {}
   };
   wrap.addEventListener('pointerup', up);
@@ -5790,7 +5803,7 @@ function tick(now) {
   const dt = Math.min(0.06, (now - last) / 1000);
   last = now;
 
-  if (state.playing) {
+  if (state.playing && !state.seeking) {
     if (state.mode === 'net' && netSong && netAudio && netAudio.duration) {
       state.t = netAudio.currentTime;          // 真实进度
     } else {
@@ -5825,7 +5838,7 @@ function tick(now) {
 
   stepPalette();
 
-  const progress = clamp(state.t / curSong().dur, 0, 1);
+  const progress = clamp(state.t / Math.max(1, curDur()), 0, 1);
   wave.draw(progress, state.playing, state.hoverP, now);
   if (state.pill) pillWave.draw(progress, state.playing, -1, now);
 
