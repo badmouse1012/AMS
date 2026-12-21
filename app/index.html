@@ -2233,6 +2233,31 @@ html[data-theme="dark"] .login-field input:focus{ background:rgba(255,255,255,.0
 /* 全局：hidden 必须真的隐藏（display:flex 会盖掉它） */
 [hidden]{ display:none !important; }
 
+/* ---- 公告按钮 ---- */
+.notice-btn{
+  position:relative;
+  width:30px; height:30px;
+  display:grid; place-items:center;
+  border:0; border-radius:10px;
+  background:transparent;
+  color:var(--ink-2);
+  cursor:pointer;
+  transition:background .2s var(--ease), color .2s var(--ease), transform .18s var(--spring);
+}
+.notice-btn:hover{ background:var(--hover); color:var(--ink-1); }
+.notice-btn:active{ transform:scale(.92); }
+.notice-btn svg{ width:15px; height:15px; }
+.notice-dot{
+  position:absolute; top:6px; right:6px;
+  width:5px; height:5px; border-radius:50%;
+  background:#ff5b6e;
+  box-shadow:0 0 6px rgba(255,91,110,.8);
+  opacity:0;
+  transform:scale(.4);
+  transition:opacity .3s var(--ease), transform .35s var(--spring);
+}
+.notice-dot.on{ opacity:1; transform:scale(1); }
+
 /* ---- 播放队列（右侧抽屉） ---- */
 .queue-modal{
   position:fixed; inset:0; z-index:270;
@@ -2665,6 +2690,135 @@ html[data-theme="dark"] .close-panel{
   padding:4px 10px;
 }
 .close-cancel:hover{ color:var(--ink-2); }
+
+.notice-modal{
+  position:fixed; inset:0; z-index:280;
+  display:grid; place-items:center;
+  pointer-events:none;
+}
+.notice-modal.open{ pointer-events:auto; }
+.notice-scrim{
+  position:absolute; inset:0;
+  background:rgba(8,16,28,.40);
+  backdrop-filter:blur(7px) saturate(1.1);
+  opacity:0;
+  transition:opacity .3s var(--ease);
+}
+.notice-modal.open .notice-scrim{ opacity:1; }
+
+.notice-panel{
+  position:relative;
+  width:min(430px, 88vw);
+  padding:22px 24px 18px;
+  border-radius:24px;
+  background:linear-gradient(168deg, rgba(255,255,255,.92), rgba(255,255,255,.78));
+  box-shadow:
+    0 1px 0 rgba(255,255,255,.9) inset,
+    0 0 0 1px rgba(255,255,255,.75),
+    0 40px 80px -32px rgba(10,40,70,.55);
+  transform:scale(.82) translateY(26px);
+  opacity:0;
+  transition:
+    transform .54s cubic-bezier(.34,1.56,.64,1),
+    opacity .26s var(--ease);
+}
+html[data-theme=dark] .notice-panel{
+  background:linear-gradient(168deg, rgba(28,38,52,.96), rgba(16,23,34,.92));
+  box-shadow:0 0 0 1px rgba(120,170,225,.16) inset, 0 40px 80px -30px #000;
+}
+html[data-theme=pink] .notice-panel{
+  background:linear-gradient(168deg, rgba(255,255,255,.94), rgba(255,236,241,.82));
+}
+.notice-modal.open .notice-panel{
+  transform:scale(1) translateY(0);
+  opacity:1;
+}
+.notice-modal.closing .notice-panel{
+  transform:scale(.88) translateY(10px);
+  opacity:0;
+  transition:
+    transform .42s cubic-bezier(.5,0,.75,0),
+    opacity .3s var(--ease);
+}
+
+.notice-glow{
+  position:absolute; inset:-1px;
+  border-radius:inherit;
+  pointer-events:none;
+  background:radial-gradient(120% 70% at 50% -20%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 62%);
+  opacity:.8;
+}
+
+.notice-head{
+  position:relative;
+  display:flex; align-items:center; justify-content:space-between;
+  margin-bottom:12px;
+}
+.notice-badge{
+  display:inline-flex; align-items:center; gap:6px;
+  font-size:10.5px; font-weight:680; letter-spacing:.16em;
+  color:var(--accent);
+  text-transform:uppercase;
+}
+.notice-badge i{
+  width:6px; height:6px; border-radius:50%;
+  background:var(--accent);
+  box-shadow:0 0 8px color-mix(in oklab, var(--accent) 70%, transparent);
+}
+.notice-close{
+  width:26px; height:26px;
+  display:grid; place-items:center;
+  border:0; border-radius:8px;
+  background:transparent; color:var(--ink-3);
+  cursor:pointer;
+  transition:background .2s, color .2s;
+}
+.notice-close:hover{ background:var(--hover); color:var(--ink-1); }
+.notice-close svg{ width:13px; height:13px; }
+
+.notice-title{
+  position:relative;
+  margin:0 0 10px;
+  font-size:17px; font-weight:680; letter-spacing:.01em;
+  color:var(--ink-1);
+}
+.notice-body{
+  position:relative;
+  max-height:46vh;
+  overflow:auto;
+  font-size:12.5px; line-height:1.85;
+  color:var(--ink-2);
+}
+.notice-body p{ margin:0 0 9px; }
+.notice-body p:last-child{ margin-bottom:0; }
+.notice-body b{ color:var(--ink-1); font-weight:620; }
+.notice-body ul{ margin:4px 0 10px; padding-left:18px; }
+.notice-body li{ margin:3px 0; }
+.notice-body code{
+  font-family:ui-monospace,Consolas,monospace;
+  font-size:11.5px;
+  padding:1px 5px;
+  border-radius:5px;
+  background:var(--panel-bg-2);
+}
+
+.notice-foot{
+  position:relative;
+  display:flex; align-items:center; justify-content:space-between;
+  margin-top:16px;
+}
+.notice-date{ font-size:10.5px; color:var(--ink-3); letter-spacing:.03em; }
+.notice-ok{
+  border:0; border-radius:11px;
+  padding:9px 22px;
+  font:inherit; font-size:12.5px; font-weight:640;
+  color:#fff;
+  background:var(--accent);
+  cursor:pointer;
+  box-shadow:0 10px 22px -12px var(--accent);
+  transition:transform .16s var(--spring);
+}
+.notice-ok:active{ transform:scale(.955); }
 
 /* ---- 扫码登录 ---- */
 .qr-wrap{
@@ -3279,6 +3433,15 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
           <svg class="ac-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
         </button>
 
+        <button class="notice-btn" id="noticeBtn" title="查看公告" aria-label="查看公告">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 9.5v5h3.2L13 18.4V5.6L7.2 9.5H4Z"/>
+            <path d="M16.4 9.2a3.9 3.9 0 0 1 0 5.6"/>
+            <path d="M18.8 6.8a7.3 7.3 0 0 1 0 10.4"/>
+          </svg>
+          <span class="notice-dot" id="noticeDot"></span>
+        </button>
+
         <button class="theme-switch" id="themeSwitch" title="昼 / 夜 一键流转" aria-label="切换深浅主题">
           <span class="ts-stars"></span>
           <span class="ts-thumb">
@@ -3635,6 +3798,25 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
       </div>
 
       <div class="queue-list" id="queueList"></div>
+    </section>
+  </div>
+
+  <div class="notice-modal" id="noticeModal" aria-hidden="true">
+    <div class="notice-scrim" id="noticeScrim"></div>
+    <section class="notice-panel" id="noticePanel" role="dialog" aria-label="公告">
+      <div class="notice-glow"></div>
+      <header class="notice-head">
+        <span class="notice-badge"><i></i>公告</span>
+        <button class="notice-close" id="noticeClose" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <h2 class="notice-title" id="noticeTitle">欢迎使用 AMS</h2>
+      <div class="notice-body" id="noticeBody"></div>
+      <footer class="notice-foot">
+        <span class="notice-date" id="noticeDate"></span>
+        <button class="notice-ok" id="noticeOk">知道了</button>
+      </footer>
     </section>
   </div>
 
@@ -6871,6 +7053,106 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && closeOpen) closeCloseChoice();
 });
 
+/* ---- 公告（本地内置：改下面的 NOTICE_FALLBACK 即可改内容）
+   ================================================================== */
+const NOTICE_FALLBACK = {
+  version: 1,
+  items: [{
+    id: 'welcome',
+    title: '欢迎使用 AMS',
+    date: '',
+    body: '<p>这是一个把四个平台揉在一起的桌面播放器。</p>' +
+          '<ul><li>本地音乐支持 mp3 / flac / wav，以及 <b>.ncm</b> 加密文件（内置解密）</li>' +
+          '<li>登录网易云后可以浏览真实歌单，点歌直接播放</li>' +
+          '<li>设置里可以切换音质，会员优先 Hi-Res</li></ul>' +
+          '<p>连点 5 次右上角的昼夜开关，有彩蛋 🌸</p>'
+  }]
+};
+
+let noticeData = null;
+let noticeOpen = false;
+
+function getNoticeData() {
+  return NOTICE_FALLBACK;
+}
+
+function openNotice(data, fromBtn) {
+  if (noticeOpen) return;
+  noticeOpen = true;
+
+  const d = data || getNoticeData();
+  const item = (d.items && d.items[0]) || NOTICE_FALLBACK.items[0];
+
+  $('#noticeTitle').textContent = item.title || '公告';
+  $('#noticeBody').innerHTML = item.body || '';
+  $('#noticeDate').textContent = item.date || '';
+
+  const modal = $('#noticeModal');
+  modal.classList.remove('closing');
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+
+  // 从正中间弹出来：小 → 过冲 → 回落 → 微弹 → 停
+  const panel = $('#noticePanel');
+  if (!panel) return;
+
+  if (panel.animate) {
+    panel.animate(
+      [
+        { transform: 'translateY(30px) scale(.52, .52)', opacity: 0, offset: 0,
+          easing: 'cubic-bezier(.16,.86,.28,1)' },
+        { transform: 'translateY(-12px) scale(1.085, 1.085)', opacity: 1, offset: 0.50,
+          easing: 'cubic-bezier(.34,1.56,.64,1)' },
+        { transform: 'translateY(4px) scale(.964, .964)', opacity: 1, offset: 0.72,
+          easing: 'cubic-bezier(.34,1.56,.64,1)' },
+        { transform: 'translateY(-2px) scale(1.016, 1.016)', opacity: 1, offset: 0.87,
+          easing: 'ease-out' },
+        { transform: 'translateY(0) scale(1, 1)', opacity: 1, offset: 1 }
+      ],
+      {
+        duration: 1020,
+        fill: 'both'
+      }
+    ).onfinish = (ev) => {
+      if (ev.target) ev.target.cancel();
+    };
+  }
+
+  // 未读小红点熄灭
+  const dot = $('#noticeDot');
+  if (dot) dot.classList.remove('on');
+  try { localStorage.setItem('ams.notice.seen', String(Date.now())); } catch { }
+}
+
+function closeNotice() {
+  if (!noticeOpen) return;
+  noticeOpen = false;
+  const modal = $('#noticeModal');
+  modal.classList.add('closing');
+  setTimeout(() => {
+    modal.classList.remove('open', 'closing');
+    modal.setAttribute('aria-hidden', 'true');
+  }, 420);
+}
+
+$('#noticeBtn').addEventListener('click', (e) => {
+  if (noticeOpen) { closeNotice(); return; }
+  openNotice(null, e.currentTarget);
+});
+
+$('#noticeClose').addEventListener('click', closeNotice);
+$('#noticeOk').addEventListener('click', closeNotice);
+$('#noticeScrim').addEventListener('click', closeNotice);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && noticeOpen) closeNotice();
+});
+
+/* 启动后弹一次公告（纯本地，不联网） */
+function bootstrapNotice() {
+  setTimeout(() => openNotice(null, $('#noticeBtn')), 600);
+}
+
+
 /* ==================================================================
    播放队列（播放列表）
    ================================================================== */
@@ -7888,6 +8170,9 @@ if (host) {
       theme: document.documentElement.dataset.theme || 'light'
     }));
   } catch { }
+
+  // 启动公告：等主界面稳定后弹出
+  setTimeout(() => { try { bootstrapNotice(); } catch { } }, 1200);
 
   // Cookie 登录入口
   const qrAlt = document.getElementById('qrAltBtn');
