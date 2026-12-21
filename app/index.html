@@ -2307,7 +2307,18 @@ html[data-theme="dark"] .queue-panel{
   display:flex; align-items:center; gap:8px;
   padding:0 4px 12px;
   flex:none;
+  cursor:grab;
+  user-select:none;
+  touch-action:none;
 }
+.queue-panel.panel-dragging .queue-head{ cursor:grabbing; }
+.queue-handle{
+  width:14px; flex:none;
+  display:grid; place-items:center;
+  color:var(--ink-3);
+  opacity:.55;
+}
+.queue-handle svg{ width:12px; height:12px; }
 .queue-title{ display:flex; flex-direction:column; line-height:1.15; }
 .queue-kicker{
   font-size:8px; font-weight:680; letter-spacing:.22em;
@@ -3765,6 +3776,9 @@ body.is-app .titlebar, body.is-app .brand{ cursor:default; }
     <div class="queue-scrim" id="queueScrim"></div>
     <section class="queue-panel" id="queuePanel" role="dialog" aria-label="播放队列">
       <header class="queue-head">
+        <span class="queue-handle" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>
+        </span>
         <div class="queue-title">
           <span class="queue-kicker">QUEUE</span>
           <b id="queueTitle">播放队列</b>
@@ -7350,6 +7364,7 @@ function openQueue() {
   if (queueOpen) return;
   queueOpen = true;
   renderQueue();
+  applyQueuePos();
   const modal = $('#queueModal');
   modal.classList.remove('closing');
   modal.classList.add('open');
@@ -7368,8 +7383,80 @@ function closeQueue() {
   }, 280);
 }
 
+/* ---------- 拖动队列面板（标题栏可拖，位置记住；双击标题栏复位） ---------- */
+let queuePanelDrag = null;
+
+function clampQueuePos(left, top) {
+  const panel = $('#queuePanel');
+  const w = panel.offsetWidth, h = panel.offsetHeight;
+  return {
+    left: Math.max(4, Math.min(left, window.innerWidth - w - 4)),
+    top: Math.max(4, Math.min(top, window.innerHeight - h - 4))
+  };
+}
+
+function dockQueuePanel(left, top) {
+  const panel = $('#queuePanel');
+  if (!panel) return;
+  if (!panel.style.height) {
+    // 原来是 right/bottom 定位；转成 left/top 前先把高度锁住
+    const r = panel.getBoundingClientRect();
+    panel.style.height = Math.round(r.height) + 'px';
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+  }
+  const c = clampQueuePos(left, top);
+  panel.style.left = c.left + 'px';
+  panel.style.top = c.top + 'px';
+}
+
+function applyQueuePos() {
+  const panel = $('#queuePanel');
+  if (!panel) return;
+  panel.style.left = panel.style.top = panel.style.right = panel.style.bottom = panel.style.height = '';
+  try {
+    const raw = localStorage.getItem('ams.queue.pos');
+    if (!raw) return;
+    const p = JSON.parse(raw);
+    if (typeof p.left === 'number' && typeof p.top === 'number') dockQueuePanel(p.left, p.top);
+  } catch { }
+}
+
 /* ---------- 初始化 ---------- */
 (function initQueue() {
+  const qhead = document.querySelector('.queue-head');
+  if (qhead) {
+    qhead.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      const r = $('#queuePanel').getBoundingClientRect();
+      queuePanelDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      try { qhead.setPointerCapture(e.pointerId); } catch { }
+      $('#queuePanel').classList.add('panel-dragging');
+      e.preventDefault();
+    });
+    qhead.addEventListener('pointermove', (e) => {
+      if (!queuePanelDrag) return;
+      dockQueuePanel(e.clientX - queuePanelDrag.dx, e.clientY - queuePanelDrag.dy);
+    });
+    const endDrag = (e) => {
+      if (!queuePanelDrag) return;
+      queuePanelDrag = null;
+      $('#queuePanel').classList.remove('panel-dragging');
+      try { qhead.releasePointerCapture(e.pointerId); } catch { }
+      const r = $('#queuePanel').getBoundingClientRect();
+      try { localStorage.setItem('ams.queue.pos', JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) })); } catch { }
+    };
+    qhead.addEventListener('pointerup', endDrag);
+    qhead.addEventListener('pointercancel', endDrag);
+    qhead.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      try { localStorage.removeItem('ams.queue.pos'); } catch { }
+      const panel = $('#queuePanel');
+      panel.style.left = panel.style.top = panel.style.right = panel.style.bottom = panel.style.height = '';
+      toast('队列位置已重置');
+    });
+  }
+
   const qb = $('#queueBtn');
   if (qb) qb.addEventListener('click', () => { queueOpen ? closeQueue() : openQueue(); });
 
