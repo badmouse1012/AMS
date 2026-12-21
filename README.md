@@ -281,3 +281,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\DSH\AMS\build.ps1
 ---
 
 *这份文档只讲「软件怎么运作」。排查问题、踩过的坑、环境限制那类内容在 `docs/` 下的其他文档里。*
+
+---
+
+## 许可与声明
+
+- 本项目的代码以 **MIT License** 开源（见 `LICENSE`）。
+- **仅供学习交流**。AMS 不提供任何音乐内容，在线播放走的是网易云音乐公开的 web 接口，
+  需要用户**用自己的账号**登录，请支持正版。
+- `.ncm` 解密的算法参考了开源项目 [taurusxin/ncmdump](https://github.com/taurusxin/ncmdump)（MIT）。
+- 项目与网易云音乐、QQ 音乐等平台无任何关联，相关商标归各自所有者。
+- 内置的环境音（雨 / 风 / 火）由 Web Audio 程序化合成，不含受版权保护的素材。

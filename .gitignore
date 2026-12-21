@@ -31,3 +31,9 @@ config.local.json
 *.pfx
 *.db
 *.sqlite
+
+# ---- local scratch / huge backups (do NOT publish) ----
+_frames/
+_traytest/
+_trayexp2/
+backup/
