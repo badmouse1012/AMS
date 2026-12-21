@@ -43,7 +43,6 @@
 |---|---|
 | 三主题 | 浅色 / 深色 / 粉色 |
 | 粉色彩蛋 | 连点右上角昼夜开关 5 次 |
-| 公告系统 | 启动弹窗，内容可从远程拉取 |
 | 爱心 LOGO | 点击有心跳 + 飘心 + 涟漪 + 随机情话 |
 | 灵动岛 | 收成一个悬浮小窗，继续控制播放 |
 
@@ -169,7 +168,6 @@ Post(new { cmd = "song-url", id = "...", data = "..." });
 | `song-url` | 拿网易云歌曲的真实 URL |
 | `login-cookie` / `user-data` / `pl-tracks` | 账号相关 |
 | `open-login-window` / `qr-create` / `qr-poll` | 登录窗口 |
-| `get-notice` | 拉公告 |
 | `clean-cache` / `cache-size` | 缓存管理 |
 | `enter-island` / `exit-island` | 进出灵动岛 |
 | `min` / `max` / `close` / `drag` | 窗口控制 |
@@ -184,16 +182,16 @@ Post(new { cmd = "song-url", id = "...", data = "..." });
 
 | 数据 | 位置 |
 |---|---|
-| 设置 | `dist\data\settings.json` |
-| 网易云会话 | `dist\data\netease.session` |
-| NCM 解密缓存 | `dist\data\ncmcache\` |
-| WebView2 缓存 | `dist\data\WebView2\` |
-| 公告缓存 | `dist\data\notice.json` |
+| 设置 | `%LOCALAPPDATA%\AMSPlayer\settings.json` |
+| 网易云会话 | `%LOCALAPPDATA%\AMSPlayer\netease.session` |
+| WebView2 缓存 | `%LOCALAPPDATA%\AMSPlayer\WebView2\` |
+| NCM 解密缓存 | `dist\app\decoded\` |
 | 平台账号（四平台） | 浏览器 `localStorage` |
 | 环境混音音量 | `localStorage['ams.mix']` |
 | 播放音量 | `localStorage['ams.vol']` |
 
-**注意**：`dist\` 目录里有用户数据，升级时不能删。
+用户数据目录 `AppDataDir` 依次尝试：`%LOCALAPPDATA%\AMSPlayer` → `%APPDATA%\AMSPlayer` → `%TEMP%\AMSPlayer` → `dist\data`。
+**注意**：`dist\` 是发布产物，重新构建会被覆盖，不要往里放用户数据。
 
 ---
 
@@ -245,10 +243,12 @@ C:\DSH\AMS\
 ├─ LoginWindow.cs      登录窗口
 ├─ NeteaseAuth.cs      网易云 API 封装
 ├─ NcmDecoder.cs       NCM 解密
+├─ FramePump.cs        高精度帧泵（灵动岛渲染用）
+├─ TrayMenu.cs         托盘右键菜单
 ├─ build.ps1           构建脚本
 ├─ app/index.html      全部界面
-├─ dist/               发布产物（含用户数据，勿删）
-└─ docs/               文档
+├─ ams.ico / brand/    图标
+└─ dist/               发布产物（已 gitignore）
 ```
 
 ---
@@ -264,7 +264,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\DSH\AMS\build.ps1
 **三条约束**：
 
 1. `build.ps1` 必须保存为 UTF-8 **带 BOM**（否则中文注释会语法错）
-2. `dist\` 不能删（用户数据在里面）
+2. 用户数据在 `%LOCALAPPDATA%\AMSPlayer`，`dist\` 可以重新构建
 3. 只改 `app\index.html`，`dist\app\` 会被覆盖
 
 ---
@@ -277,10 +277,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\DSH\AMS\build.ps1
 | 单文件 HTML | 没有构建步骤，改完刷新就能看 | 6000+ 行，维护靠自觉 |
 | 无边框窗口 | 能做出圆角和自定义标题栏 | 拖拽、缩放全要自己实现 |
 | 程序化合成环境音 | 不需要版权素材，文件体积为零 | 音色不如采样真实 |
-
----
-
-*这份文档只讲「软件怎么运作」。排查问题、踩过的坑、环境限制那类内容在 `docs/` 下的其他文档里。*
 
 ---
 
