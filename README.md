@@ -3,7 +3,7 @@
  目前软件内存占用较多，因为还没有优化。
  
 
-！！ 需要 .NET 10 Desktop Runtime 
+！！ Release 包已自带 .NET 运行时（self-contained），无需单独安装；从源码构建需要 .NET 10 SDK
 ！！ 因签名原因，可能会被杀毒软件误杀，请添加信任。
 
 ## 许可与声明

@@ -37,3 +37,6 @@ _frames/
 _traytest/
 _trayexp2/
 backup/
+
+# ---- release zip ----
+release/
