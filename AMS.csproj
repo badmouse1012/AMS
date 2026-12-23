@@ -11,7 +11,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>ams.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>0.1.0</Version>
+    <Version>0.1.0-beta</Version>
     <Product>AMS</Product>
     <AssemblyTitle>AMS</AssemblyTitle>
     <Company>AMS</Company>
